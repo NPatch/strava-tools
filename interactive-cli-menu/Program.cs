@@ -1,5 +1,8 @@
 ﻿using Spectre.Console;
 using SpectreConsoleExtensions;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Xml.Linq;
 
 namespace interactive_cli_menu
 {
@@ -10,11 +13,86 @@ namespace interactive_cli_menu
         UNKNOWN
     }
 
+    internal static class Constants
+    {
+        internal const int LAST_ACTIVITIES_NUM = 5;
+
+        internal const string AssociatedIDToIndexVar = "AssociatedLocalToID";
+        internal const string FixedActivityIDsVar = "FixedActivityIDs";
+
+        internal const string SelectedDirectoryRootVar = "SelectedDirectoryRoot";
+        internal const string GatheredFitFilesVar = "GatheredFitFiles";
+        internal const string SelectedFitFilesVar = "SelectedFitFiles";
+        internal const string SelectedActivitiesVar = "SelectedActivities";
+        internal const string GatheredActivityIDsVar = "GatheredActivityIDs";
+        internal const string FixScopeVar = "FixScope";
+        internal const string DateRangeVar = "DateRange";
+        internal const string QueryTypeVar = "QueryType";
+
+        internal const string SelectedDirectoryRootTitle = "Select Root Directory";
+        internal const string SelectQueryTypeTitle = "Select Query Type";
+        internal const string SelectActivitiesTitle = "Select Activities";
+
+        internal const string ErrorsVar = "Errors";
+
+        internal const string ActivityUnknownID = "<unknown>";
+    }
+
+    internal class LocalContextWrapper<T>
+    {
+        internal T Value = default!;
+    }
+
+    internal class Blackboard
+    {
+        internal Dictionary<string, object?> Values { get; set; }
+
+        internal Blackboard() 
+        {
+            Values = new Dictionary<string, object?>();
+        }
+
+        internal T Get<T>(string key)
+        {
+            if(Values.TryGetValue(key, out object? val))
+            {
+                return (T)val!;
+            }
+            else
+            {
+                return default!;
+            }
+        }
+
+        internal void Set<T>(string key, T value)
+        {
+            Values[key] = value;
+        }
+
+        internal bool HasKey(string key)
+        {
+            return Values.ContainsKey(key);
+        }
+    }
+
+    public enum MenuTransitionType
+    {
+        FROM,
+        TO,
+        UNKNOWN
+    }
+
+    internal class MenuTransition
+    {
+        internal UIMenu Menu { get; set; } = null!;
+        internal MenuTransitionType Type { get; set; } = MenuTransitionType.UNKNOWN;
+    }
+
     internal class UIContext
     {
         internal Stack<UIMenu> menu_stack = new Stack<UIMenu>();
-        internal List<string> fix_queue = new List<string>();
-        internal DateRange date_range;
+        internal Queue<MenuTransition> menu_queue = new Queue<MenuTransition>();
+        internal Blackboard blackboard = new Blackboard();
 
         internal string GetBreadcrumb()
         {
@@ -29,539 +107,740 @@ namespace interactive_cli_menu
             return title;
         }
 
-        internal void TransitionTo(UIMenu menu)
+        internal void TransitionTo(UIMenu menu, object? lctx = null)
         {
-            menu_stack.Push(menu);
-            menu.OnEnter();
+            menu_queue.Enqueue(new MenuTransition()
+            {
+                Menu = menu,
+                Type = MenuTransitionType.TO,
+            });
         }
 
         internal void TransitionFrom()
         {
-            UIMenu removed = menu_stack.Pop();
-            removed.OnExit();
-            UIMenu curr = menu_stack.Peek();
-            curr.OnReEnter(removed);
+            menu_queue.Enqueue(new MenuTransition()
+            {
+                Type = MenuTransitionType.FROM,
+            });
         }
     }
 
+    public enum MenuResult { Completed, Back, Cancel }
+
     interface IUIMenu
     {
-        void OnEnter();
-        void Show();
-        void OnExit();
-        void OnReEnter(UIMenu prev);
+        MenuResult Result { get; set; }
+        UIMenu Parent { get; set; }
+
+        Action<UIMenu, UIContext> Show { get; set; }
+        Action<UIMenu, UIContext> OnEnter { get; set; }
+        Action<UIMenu, UIContext> OnExit { get; set; }
+        Action<UIMenu, UIContext, UIMenu> Update { get; set; }
     }
 
-    internal abstract class UIMenu : IUIMenu
+    internal class UIMenu : IUIMenu
     {
-        public string Title = "";
+        internal static void Empty(UIMenu self, UIContext context) { }
+        internal static void Empty(UIMenu self, UIContext context, UIMenu menu) { }
+
+        public string? Title { get; set; }
         public bool RequestExit;
         public bool RequestBacktrack;
 
-        public Action Initialize { get; set; } = null!;
+        public MenuResult Result { get; set; } = MenuResult.Completed;
 
-        public Action<UIMenu> NavigateToAction;
-        public UIContext ctx;
 
-        public virtual void OnEnter() {}
-        public virtual void OnExit() {}
-        public virtual void OnReEnter(UIMenu prev) { }
-        public abstract void Show();
+        public void Complete() { Result = MenuResult.Completed; RequestBacktrack = true; }
+        public void GoBack() { Result = MenuResult.Back; RequestBacktrack = true; }
+        public void Cancel() { Result = MenuResult.Cancel; RequestBacktrack = true; }
 
+        public UIMenu Parent { get; set; } = null!;
+
+        public Action<UIMenu, UIContext> Show { get; set; } = Empty;
+        public Action<UIMenu, UIContext> OnEnter { get; set; } = Empty;
+        public Action<UIMenu, UIContext> OnExit { get; set; } = Empty;
+
+        public Action<UIMenu, UIContext, UIMenu> Update { get; set; } = Empty;
     }
 
-    internal class DownloadMenu : UIMenu
-    {
-        //private DirectoryInfo GetLocalSubDir(string folder)
-        //{
-        //    string user_dir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        //    string backups_dir = Path.Combine(user_dir, @"AppData\Local\strava-tools\Backups");
-        //    return new DirectoryInfo(Path.Combine(backups_dir, folder));
-        //}
+    internal enum StepAction { Continue, Push, Back, Cancel }
+    internal readonly record struct StepResult(StepAction Action, UIMenu? Menu = null);
 
-        public override void Show()
+    internal sealed class MenuFlowBuilder
+    {
+        private readonly List<Func<UIContext, string, StepResult>> _steps = new();
+
+        // ---- menu steps ----
+        public MenuFlowBuilder Initial(Func<UIContext, string, UIMenu> menu) => Then(menu);
+
+        public MenuFlowBuilder Initial(Func<UIMenu> menu)
         {
-            AnsiConsole.Clear();
-            if (ctx.fix_queue.Count > 0)
+            _steps.Add((ctx, title)=> { return new StepResult(StepAction.Push, menu()); });
+            return this;
+        }
+
+        public MenuFlowBuilder If(Func<UIContext, bool> cond,
+                                  Func<UIContext, string, UIMenu> thenMenu,
+                                  Func<UIContext, string, UIMenu>? elseMenu = null)
+        {
+            _steps.Add((ctx, title) =>
             {
-                AnsiConsole.MarkupLine($"[green]THe following activities are selected:[/]");
-                foreach (string id in ctx.fix_queue)
+                var m = cond(ctx) ? thenMenu(ctx, title) : elseMenu?.Invoke(ctx, title);
+                return m is null ? new StepResult(StepAction.Continue) : new StepResult(StepAction.Push, m);
+            });
+            return this;
+        }
+
+        public MenuFlowBuilder If(Func<UIContext, bool> cond,
+                                  Func<UIMenu> thenMenu,
+                                  Func<UIMenu>? elseMenu = null)
+        {
+            _steps.Add((ctx, title) =>
+            {
+                var m = cond(ctx) ? thenMenu : elseMenu;
+                return m is null ? new StepResult(StepAction.Continue) : new StepResult(StepAction.Push, m());
+            });
+            return this;
+        }
+
+        public MenuFlowBuilder If(Func<UIContext, bool> cond,
+                                  Action<UIContext> thenMenu,
+                                  Action<UIContext>? elseMenu = null)
+        {
+            _steps.Add((ctx, title) =>
+            {
+                if (cond(ctx)) thenMenu(ctx);
+                else elseMenu?.Invoke(ctx);
+                return new StepResult(StepAction.Continue);
+            });
+            return this;
+        }
+
+        public MenuFlowBuilder Then(Func<UIMenu> menu)
+        {
+            _steps.Add((ctx, title) => new StepResult(StepAction.Push, menu()));
+            return this;
+        }
+        
+        public MenuFlowBuilder Then(Func<UIContext, string, UIMenu> menu)
+        {
+            _steps.Add((ctx, title) => new StepResult(StepAction.Push, menu(ctx, title)));
+            return this;
+        }
+
+        // ---- transient steps ----
+        public MenuFlowBuilder Run(Action<UIContext> action)
+        {
+            _steps.Add((ctx, title) => { action(ctx); return new StepResult(StepAction.Continue); });
+            return this;
+        }
+
+        // Precondition failed: show the message and go back to the previous menu
+        public MenuFlowBuilder Guard(Func<UIContext, bool> ok, string message)
+        {
+            _steps.Add((ctx, title) =>
+            {
+                if (ok(ctx)) return new(StepAction.Continue);
+                AnsiConsole.Status()
+                    .Start($"[yellow]{Markup.Escape(message)}[/]", ctx =>
+                    {
+                        // Simulate grinding
+                        Thread.Sleep(5000);
+                    });
+                return new(StepAction.Back);
+            });
+            return this;
+        }
+
+        public UIMenu Build(string title, UIMenu? parent = null)
+        {
+            var steps = _steps.ToArray();
+            var history = new List<int>();   // indices of steps that pushed a menu
+            int next = 0;
+            UIMenu flow = null!;
+
+            void Leave(UIContext ctx, MenuResult result)
+            {
+                flow.Result = result;        // so an outer flow knows how we exited
+                ctx.TransitionFrom();
+            }
+
+            // Re-show the most recent menu step, or leave the flow if there is none
+            void StepBack(UIContext ctx)
+            {
+                if (history.Count == 0) { Leave(ctx, MenuResult.Back); return; }
+                next = history[^1];
+                history.RemoveAt(history.Count - 1);   // Advance re-adds it when it pushes
+                Advance(ctx);
+            }
+
+            void Advance(UIContext ctx)
+            {
+                while (next < steps.Length)
                 {
-                    AnsiConsole.WriteLine($" - {id}");
+                    int at = next++;
+                    var r = steps[at](ctx,null!);
+
+                    switch (r.Action)
+                    {
+                        case StepAction.Continue: continue;
+                        case StepAction.Back: StepBack(ctx); return;
+                        case StepAction.Cancel: Leave(ctx, MenuResult.Cancel); return;
+                        case StepAction.Push:
+                            history.Add(at);
+                            r.Menu!.Parent ??= flow;
+                            ctx.TransitionTo(r.Menu);
+                            return;
+                    }
+                }
+                Leave(ctx, MenuResult.Completed);
+            }
+
+            flow = UIMenuController.Create(title,
+                parent: parent,
+                onEnter: (self, ctx) => { history.Clear(); next = 0; Advance(ctx); },
+                update: (child, ctx, self) =>
+                {
+                    if (ctx.menu_stack.Contains(child)) return;      // child just entered
+
+                    switch (child.Result)
+                    {
+                        case MenuResult.Completed:
+                            Advance(ctx);
+                            break;
+                        case MenuResult.Back:
+                            history.RemoveAt(history.Count - 1);     // drop the child that just exited
+                            StepBack(ctx);                           // then re-show the one before it
+                            break;
+                        case MenuResult.Cancel:
+                            Leave(ctx, MenuResult.Cancel);
+                            break;
+                    }
+                });
+
+            return flow;
+        }
+    }
+
+    public enum FixScope
+    {
+        LOCAL,
+        REMOTE,
+        UNKNOWN
+    }
+
+    internal static class Menus
+    {
+        private struct FixEntry
+        {
+            public string ID;
+            public FileInfo File;
+            public int Steps;
+        }
+
+        internal static UIMenu ReportErrors() => UIMenuController.Create(title: "Reporting Errors"
+            , show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                List<string> errors = ctx.blackboard.Get<List<string>>(Constants.ErrorsVar);
+
+                foreach (string error in errors)
+                {
+                    AnsiConsole.MarkupLine($"[red]{error}[/]");
                 }
 
-                bool confirmed = AnsiConsole.Confirm($"[green]Are you sure you want to?[/]:");
-                if (confirmed)
+                if(AnsiConsole.Confirm("Ready to finish"))
                 {
-                    AnsiConsole.Status()
-                    .Start($"Downloading remote activities", ctx =>
+                    menu.Complete();
+                }
+            });
+
+        internal static UIMenu UploadFiles() => UIMenuController.Create(title: "Uploading Fixed Activities"
+            , show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                List<string> selected_activity_ids = ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar);
+                List<FileInfo> selected_activities = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
+                Dictionary<string, int> association = ctx.blackboard.Get<Dictionary<string, int>>(Constants.AssociatedIDToIndexVar);
+                List<string> fixed_activity_ids = ctx.blackboard.Get<List<string>>(Constants.FixedActivityIDsVar);
+                List<string> errors = ctx.blackboard.Get<List<string>>(Constants.ErrorsVar);
+
+                AnsiConsole.Status()
+                    .Start(menu.Title!, ctx =>
                     {
-                        foreach (string id in this.ctx.fix_queue)
+                        foreach (string activity in fixed_activity_ids!)
                         {
-                            ctx.Status($"Downloading [green]{id}[/]");
-                            // Simulate grinding
+                            if (!association.ContainsKey(activity))
+                            {
+                                //error
+                                continue;
+                            }
+
+                            int assoc_index = association[activity];
+                            FileInfo activity_file = selected_activities[assoc_index];
+
+                            ctx.Status($"Uploading fixed activity file({activity_file.Name}) for Activity ID: {activity}");
+                            bool uploaded = true;
+                            if (!uploaded)
+                            {
+                                errors.Add($"Activity ID: {activity} Filename: {activity_file.Name}\nCould not upload!");
+                            }
                             Thread.Sleep(2000);
                         }
 
-                        ctx.Status($"[green]Finished downloading![/]");
+                        ctx.Status($"[green]Finished fixing![/]");
+                        Thread.Sleep(3000);
+                    });
+
+                ctx.blackboard.Set(Constants.ErrorsVar, errors);
+                menu.Complete();
+            });
+
+        internal static UIMenu FixFiles() => UIMenuController.Create(title: "Fixing Local Files"
+            , show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                List<string> selected_activity_ids = ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar);
+                List<FileInfo> selected_activities = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
+                Dictionary<string, int> association = ctx.blackboard.Get<Dictionary<string, int>>(Constants.AssociatedIDToIndexVar);
+
+                List<FixEntry> fix_entries = new List<FixEntry>();
+
+                List<string> errors = new List<string>();
+
+                if ((selected_activity_ids == null
+                            || selected_activity_ids.Count == 0)
+                        && (association == null
+                            || association.Count == 0))
+                {
+                    foreach (FileInfo activity_file in selected_activities)
+                    {
+                        int steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity: {activity_file.Name}");
+
+                        if (steps != 0)
+                        {
+                            fix_entries.Add(new FixEntry()
+                            {
+                                ID = Constants.ActivityUnknownID,
+                                File = activity_file, 
+                                Steps = steps
+                            });
+                        }
+                        else
+                        {
+                            errors.Add($"Activity Filename: {activity_file.Name} Steps: {steps}\nSteps were incorrect");
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (string activity in selected_activity_ids!)
+                    {
+                        if (!association.ContainsKey(activity))
+                        {
+                            
+                            continue;
+                        }
+
+                        int assoc_index = association[activity];
+                        FileInfo activity_file = selected_activities[assoc_index];
+
+                        int steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity ID: {activity}({activity_file.Name})");
+
+                        if (steps != 0)
+                        {
+                            fix_entries.Add(new FixEntry()
+                            {
+                                ID = activity,
+                                File = activity_file,
+                                Steps = steps
+                            });
+                        }
+                        else
+                        {
+                            errors.Add($"Activity ID: {activity} Filename: {activity_file.Name} Steps: {steps}\nSteps were incorrect");
+                        }
+                        Thread.Sleep(2000);
+                    }
+                }
+
+                List<string> fixed_activity_ids = new List<string>();
+                AnsiConsole.Clear();
+                AnsiConsole.Status()
+                    .Start(menu.Title!, ctx =>
+                    {
+                        foreach(FixEntry entry in fix_entries)
+                        {
+                            ctx.Status($"Adding steps({entry.Steps}) in {entry.File.Name}");
+
+                            bool @fixed = true;
+                            if (@fixed)
+                            {
+                                if (entry.ID != Constants.ActivityUnknownID)
+                                {
+                                    fixed_activity_ids.Add(entry.ID);
+                                }
+                            }
+                            else
+                            {
+                                errors.Add($"Activity ID: {entry.ID} Filename: {entry.File.Name} Steps: {entry.Steps}\nCouldn't fix the activity file.");
+                            }
+
+                            Thread.Sleep(3000);
+                        }
                         // Simulate grinding
                         Thread.Sleep(5000);
                     });
 
-                }
-                ctx.fix_queue.Clear();
-                RequestBacktrack = true;
-            }
-        }
-    }
+                ctx.blackboard.Set(Constants.FixedActivityIDsVar, fixed_activity_ids);
+                ctx.blackboard.Set(Constants.ErrorsVar, errors);
 
-    internal class DumpMenu : UIMenu
-    {
-        private void DumpLocal(FileInfo fi)
-        {
-            AnsiConsole.Status()
-                .Start($"Dumping local activity {fi.FullName}", ctx =>
-                {
-                    // Simulate grinding
-                    Thread.Sleep(5000);
-                });
-            RequestBacktrack = true;
-        }
+                menu.Complete();
+            });
 
-        void FixLocalMenu()
-        {
-            string choice = AnsiConsole.Prompt(
-                        new SelectionPrompt<string>()
-                            .Title(ctx.GetBreadcrumb() + "->Fix Local")
-                            .AddCancelResult("Cancel")
-                            .AddChoices("Original", "Modified", "Custom", "Back"));
-
-            FileInfo fi = null;
-            switch (choice)
-            {
-                case "Original":
-                    {
-                        DirectoryInfo dir = GetLocalSubDir("Original");
-                        fi = SelectFileFromDirectory(dir);
-                    }
-                    break;
-                case "Modified":
-                    {
-                        DirectoryInfo dir = GetLocalSubDir("Modified");
-                        fi = SelectFileFromDirectory(dir);
-                    }
-                    break;
-                case "Custom":
-                    {
-                        //
-                    }
-                    break;
-                default:
-                    RequestBacktrack = true;
-                    return;
-            }
-
-            if (fi != null)
-            {
-                DumpLocal(fi);
-            }
-            else
-            {
-                RequestBacktrack = true;
-                return;
-            }
-        }
-
-        private FileInfo SelectFileFromDirectory(DirectoryInfo dir)
-        {
-            FileInfo[] fit_files = dir.GetFiles("*.fit", SearchOption.TopDirectoryOnly);
-            SelectionPrompt<FileInfo> selection = new SelectionPrompt<FileInfo>()
-                                                        .Title(ctx.GetBreadcrumb() + "->Local Selection")
-                                                        .AddChoices(fit_files)
-                                                        .PageSize(10)
-                                                        .WrapAround()
-                                                        .EnableSearch()
-                                                        .AddCancelResult((FileInfo)null!);
-
-            selection.AddChoice(null);
-
-            selection.UseConverter(x => (x != null) ? x.FullName : "Back");
-
-            selection.SearchHighlightStyle = new Style(Color.Yellow, decoration: Decoration.Underline | Decoration.Bold);
-
-
-            FileInfo choice = AnsiConsole.Prompt(selection);
-
-            if (choice == null)
-            {
-                return null!;
-            }
-
-            return choice;
-        }
-
-        private DirectoryInfo GetLocalSubDir(string folder)
-        {
-            string user_dir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string backups_dir = Path.Combine(user_dir, @"AppData\Local\strava-tools\Backups");
-            return new DirectoryInfo(Path.Combine(backups_dir, folder));
-        }
-
-        public override void Show()
-        {
-            FixLocalMenu();
-        }
-    }
-
-    internal class FixMenu : UIMenu
-    {
-        private void FixRemote(long activity_id)
-        {
-            AnsiConsole.Status()
-                .Start($"Fixing remote activity {activity_id}", ctx =>
-                {
-                    // Simulate grinding
-                    Thread.Sleep(5000);
-                });
-            RequestBacktrack = true;
-        }
-
-        void FixLocalMenu()
-        {
-            string choice = AnsiConsole.Prompt(
-                        new SelectionPrompt<string>()
-                            .Title(ctx.GetBreadcrumb() + "->Fix Local")
-                            .AddCancelResult("Cancel")
-                            .AddChoices("Original", "Modified", "Custom", "Back"));
-
-            FileInfo fi = null;
-            switch (choice)
-            {
-                case "Original":
-                    {
-                        DirectoryInfo dir = GetLocalSubDir("Original");
-                        fi = SelectFileFromDirectory(dir);
-                    }
-                    break;
-                case "Modified":
-                    {
-                        DirectoryInfo dir = GetLocalSubDir("Modified");
-                        fi = SelectFileFromDirectory(dir);
-                    }
-                    break;
-                case "Custom":
-                    {
-                        DirectoryInfo dir = GetLocalSubDir("Modified");
-                        fi = SelectFileFromDirectory(dir);
-                    }
-                    break;
-                case "Cancel":
-                default:
-                    //RequestBacktrack = true;
-                    return;
-            }
-
-            if (fi != null)
-            {
-                FixLocal(fi);
-            }
-            else
-            {
-                return; //Go back when SelectFileFromDirectory gives back null
-            }
-        }
-
-        private FileInfo SelectFileFromDirectory(DirectoryInfo dir)
-        {
-            FileInfo[] fit_files = dir.GetFiles("*.fit", SearchOption.TopDirectoryOnly);
-            SelectionPrompt<FileInfo> selection = new SelectionPrompt<FileInfo>()
-                                                        .Title(ctx.GetBreadcrumb() + "->Local Selection")
-                                                        .AddChoices(fit_files)
-                                                        .PageSize(10)
-                                                        .WrapAround()
-                                                        .EnableSearch();
-
-            selection.AddChoice(null!);
-            selection.AddCancelResult((FileInfo)null!);
-
-            selection.UseConverter(x => (x!= null) ? x.FullName : "Back");
-
-            selection.SearchHighlightStyle = new Style(Color.Yellow, decoration: Decoration.Underline | Decoration.Bold);
-
-
-            FileInfo choice = AnsiConsole.Prompt(selection);
-
-            if (choice == null)
-            {
-                return null;
-            }
-
-            return choice;
-        }
-
-        private long SelectActivityFromRemote()
-        {
-            long[] activity_ids = new long[]
-            {
-                Random.Shared.Next(170000000, 190000000),
-                Random.Shared.Next(170000000, 190000000),
-                Random.Shared.Next(170000000, 190000000),
-                Random.Shared.Next(170000000, 190000000),
-                Random.Shared.Next(170000000, 190000000),
-                Random.Shared.Next(170000000, 190000000),
-                0
-            };
-            SelectionPrompt<long> selection = new SelectionPrompt<long>()
-                                                        .Title(ctx.GetBreadcrumb() + "->Remote Selection")
-                                                        .AddChoices(activity_ids);
-
-            selection.UseConverter(x => (x != 0) ? x.ToString() : "Back");
-            selection.AddCancelResult(0);
-
-            long choice = AnsiConsole.Prompt(selection);
-
-            return choice;
-        }
-
-        private void FixLocal(FileInfo fi)
-        {
-            AnsiConsole.Status()
-                .Start($"Fixing local activity {fi.FullName}", ctx =>
-                {
-                    // Simulate grinding
-                    Thread.Sleep(5000);
-                });
-            RequestBacktrack = true;
-        }
-
-        private DirectoryInfo GetLocalSubDir(string folder)
-        {
-            string user_dir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string backups_dir = Path.Combine(user_dir, @"AppData\Local\strava-tools\Backups");
-            return new DirectoryInfo(Path.Combine(backups_dir, folder));
-        }
-
-        public override void Show()
-        {
-            string choice = AnsiConsole.Prompt(
-                        new SelectionPrompt<string>()
-                            .Title(ctx.GetBreadcrumb() + "Fix")
-                            .AddCancelResult("Cancel")
-                            .AddChoices("Local", "Remote", "Back"));
-
-            switch (choice)
-            {
-                case "Local":
-                    {
-                        FixLocalMenu();
-                    }
-                    break;
-                case "Remote":
-                    {
-                        long activity_id = SelectActivityFromRemote();
-                        if (activity_id != 0)
-                        {
-                            FixRemote(activity_id);
-                        }
-                    }
-                    break;
-                case "Cancel":
-                case "Back":
-                default:
-                    {
-                        RequestBacktrack = true;
-                        return;
-                    }
-            }
-        }
-    }
-
-    internal class ListQueryTypeMenu : UIMenu
-    {
-        public QueryType query_type = QueryType.UNKNOWN;
-
-        public override void Show()
-        {
-            AnsiConsole.Clear();
-
-            if (query_type == QueryType.UNKNOWN)
-            {
-                query_type = AnsiConsole.Prompt<QueryType>(new SelectionPrompt<QueryType>()
-                                .Title(Title)
-                                .AddCancelResult(QueryType.UNKNOWN)
-                                .UseConverter(x => ((x == QueryType.UNKNOWN) ? "Back" : x.ToString()))
-                                .AddChoices(new QueryType[] { QueryType.LAST_COUNT, QueryType.DATE_RANGE, QueryType.UNKNOWN }));
-            }
-        }
-    }
-
-    internal class ListActivitiesMenu : UIMenu
-    {
-        const int LAST_ACTIVITIES_NUM = 5;
-
-        public QueryType query_type = QueryType.UNKNOWN;
-
-        public override void OnEnter()
-        {
-            ListQueryTypeMenu lqtm = new ListQueryTypeMenu()
-            {
-                ctx = ctx,
-                Title = "Query Type Selection"
-            };
-
-            ctx.TransitionTo(lqtm);
-        }
-
-        void ActivityMenu(string activity_id)
-        {
-            AnsiConsole.Clear();
-            SelectionPrompt<string> activity_menu_selection
-                = new SelectionPrompt<string>()
-                .Title("Activity Menu")
-                .AddCancelResult("Cancel");
-
-            if (!ctx.fix_queue.Contains(activity_id))
-            {
-                activity_menu_selection.AddChoice("Enqueue");
-            }
-            else
-            {
-                activity_menu_selection.AddChoice("Dequeue");
-            }
-            activity_menu_selection.AddChoice("Back");
-
-            string choice = AnsiConsole.Prompt(activity_menu_selection);
-
-            switch (choice)
-            {
-                case "Enqueue":
-                    {
-                        ctx.fix_queue.Add(activity_id);
-                    }
-                    break;
-                case "Dequeue":
-                    {
-                        ctx.fix_queue.Remove(activity_id);
-                    }
-                    break;
-                case "Cancel":
-                    {
-                        
-                    }
-                    break;
-            }
-        }
-
-        public override void Show()
-        {
-            AnsiConsole.Clear();
-
-            List<string> choices = new List<string>();
-            switch (query_type)
-            {
-                case QueryType.LAST_COUNT:
-                    {
-                        for (int i = 0; i < LAST_ACTIVITIES_NUM; i++)
-                        {
-                            DateTime dt = DateTime.Now;
-                            dt = dt.AddDays(i);
-                            dt = dt.AddHours(Random.Shared.Next(-10, -1));
-
-                            bool is_queued = ctx.fix_queue.Contains(i.ToString());
-                            choices.Add($"{dt.ToString()} {((is_queued) ? "Queued" : "")}");
-                        }
-                    }
-                    break;
-                case QueryType.DATE_RANGE:
-                    {
-                        CalendarRangePrompt calendar_prompt = new CalendarRangePrompt(DateTime.Now);
-                        calendar_prompt.AddCancelResult(DateRange.Empty);
-                        ctx.date_range = AnsiConsole.Prompt(calendar_prompt);
-                        if (ctx.date_range.Start != DateTime.MinValue
-                            && ctx.date_range.End != DateTime.MinValue)
-                        {
-                            for (int i = 0; i < LAST_ACTIVITIES_NUM; i++)
-                            {
-                                DateTime dt = ctx.date_range.Start;
-
-                                int month = Random.Shared.Next(ctx.date_range.Start.Month, ctx.date_range.End.Month);
-
-                                int days = (ctx.date_range.End - ctx.date_range.Start).Days;
-                                int day_offset = Random.Shared.Next(0, days);
-
-                                dt = dt.AddDays(day_offset);
-
-                                bool is_queued = ctx.fix_queue.Contains(i.ToString());
-                                choices.Add($"{dt.ToString()} {((is_queued) ? "Queued" : "")}");
-                            }
-                        }
-                        else
-                        {
-                            RequestBacktrack = true;
-                            return;
-                        }
-                    }
-                    break;
-                default:
-                    RequestBacktrack = true;
-                    return;
-            }
-            choices.Add("Back");
-
-            SelectionPrompt<string> activity_menu_selection
-                = new SelectionPrompt<string>()
-                            .Title(ctx.GetBreadcrumb()+"->Activities")
-                            .AddChoices(choices)
-                            .AddCancelResult("Cancel");
-
-            string activity_choice = "";
-            do
+        internal static UIMenu SelectFixScope() => UIMenuController.Create("Select Fix Scope"
+            , show: (menu, ctx) =>
             {
                 AnsiConsole.Clear();
 
-                if (ctx.date_range.Start != DateTime.MinValue
-                                && ctx.date_range.End != DateTime.MinValue)
                 {
-                    AnsiConsole.MarkupLine($"DateRange {{ {ctx.date_range.Start.ToString()}, {ctx.date_range.End.ToString()} }} ");
+                    FixScope fix_scope = AnsiConsole.Prompt<FixScope>(new SelectionPrompt<FixScope>()
+                                    .Title(menu.Title!)
+                                    .AddCancelResult(FixScope.UNKNOWN)
+                                    .UseConverter(x => ((x == FixScope.UNKNOWN) ? "Back" : x.ToString()))
+                                    .AddChoices(new FixScope[] { FixScope.LOCAL, FixScope.REMOTE, FixScope.UNKNOWN }));
+
+                    if (fix_scope == FixScope.UNKNOWN)
+                    {
+                        menu.GoBack();
+                    }
+                    else
+                    {
+                        ctx.blackboard.Set(Constants.FixScopeVar, fix_scope);
+                        menu.Complete();
+                    }
                 }
+            });
 
-                activity_choice = AnsiConsole.Prompt(
-                        activity_menu_selection);
+        private static DirectoryInfo GetLocalSubDir(DirectoryScope scope)
+        {
+            if (scope == DirectoryScope.Unknown) return null!;
+            return GetLocalSubDir(scope.ToString());
+        }
 
-                if (activity_choice == "Back"
-                    || activity_choice == "Cancel")
+        private static DirectoryInfo GetLocalSubDir(string folder)
+        {
+            string user_dir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string backups_dir = Path.Combine(user_dir, @"AppData\Local\strava-tools\Backups");
+            return new DirectoryInfo(Path.Combine(backups_dir, folder));
+        }
+
+        internal static UIMenu DownloadActivities() => UIMenuController.Create(title: "Download Activities"
+            , show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                List<string> selected_activities = ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar);
+                List<FileInfo> downloaded_activities = new List<FileInfo>();
+                Dictionary<string, int> associated_activity_files = new Dictionary<string, int>();
+                AnsiConsole.Status()
+                    .Start(menu.Title!, ctx =>
+                    {
+                        foreach (string activity in selected_activities)
+                        {
+                            ctx.Status($"Downloading activity: {activity}");
+                            bool downloaded = true;
+                            if (downloaded)
+                            {
+                                int added_index = downloaded_activities.Count;
+                                downloaded_activities.Add(new FileInfo(activity));
+                                associated_activity_files[activity] = added_index;
+                            }
+                            Thread.Sleep(5000);
+                        }
+                        // Simulate grinding
+                        Thread.Sleep(5000);
+                    });
+
+                ctx.blackboard.Set(Constants.SelectedFitFilesVar, downloaded_activities);
+                ctx.blackboard.Set(Constants.AssociatedIDToIndexVar, associated_activity_files);
+
+                menu.Complete();
+            });
+
+        internal static UIMenu PrintActivityFiles() => UIMenuController.Create(title: "Print Activity Files"
+            , show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                List<FileInfo> selected_activities = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
+
+                AnsiConsole.Status()
+                    .Start(menu.Title!, ctx =>
+                    {
+                        foreach (FileInfo activity in selected_activities)
+                        {
+                            ctx.Status($"Printing activity: {activity.FullName}");
+                            Thread.Sleep(5000);
+                        }
+                        // Simulate grinding
+                        Thread.Sleep(5000);
+                    });
+                menu.GoBack();
+            });
+
+        internal static UIMenu SelectFiles() => UIMenuController.Create(title: "Select Files"
+            , show: (menu, ctx) => 
+            {
+                AnsiConsole.Clear();
+
+                FileInfo[] fit_files = ctx.blackboard.Get<FileInfo[]>(Constants.GatheredFitFilesVar);
+
+                MultiSelectionPrompt<FileInfo> selection = new MultiSelectionPrompt<FileInfo>()
+                                                            .Title(menu.Title)
+                                                            .AddChoices(fit_files)
+                                                            .PageSize(10)
+                                                            .WrapAround();
+
+                selection.AddChoice(null!);
+                selection.AddCancelResult((FileInfo)null!);
+
+                selection.UseConverter(x => (x != null) ? x.FullName : "Back");
+
+                List<FileInfo> choices = AnsiConsole.Prompt(selection);
+
+                if (choices.Count > 0
+                && !choices.Contains(null!))
                 {
-                    RequestBacktrack = true;
-                    break;
+                    ctx.blackboard.Set(Constants.SelectedFitFilesVar, choices);
+                    menu.Complete();
                 }
                 else
                 {
-                    string actual_choice = activity_choice.Substring(0, activity_choice.IndexOf(' '));
-                    ActivityMenu(actual_choice);
-                    activity_choice = actual_choice;
-                    break;
-                }
-            } while (activity_choice != "-1");
-        }
+                    menu.GoBack();
+                }                       
+            });
 
-        public override void OnReEnter(UIMenu prev)
+        internal static void GatherFiles(UIContext ctx)
         {
-            if(prev is ListQueryTypeMenu)
-            {
-                query_type = (prev as ListQueryTypeMenu)!.query_type;
-            }
-        }
-    }
+            List<FileInfo> choices = new List<FileInfo>();
 
-    internal class MainMenu : UIMenu
-    {       
-        public override void Show()
+            DirectoryInfo root = ctx.blackboard.Get<DirectoryInfo>(Constants.SelectedDirectoryRootVar);
+
+            FileInfo[] fit_files = root.GetFiles("*.fit", SearchOption.TopDirectoryOnly);
+
+            ctx.blackboard.Set(Constants.GatheredFitFilesVar, fit_files);
+        }
+
+        private enum DirectoryScope
+        {
+            Original,
+            Modified,
+            Custom,
+            Unknown
+        }
+
+        internal static UIMenu SelectDirectoryRoot() => UIMenuController.Create(title: Constants.SelectedDirectoryRootTitle
+            , show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                DirectoryScope choice = AnsiConsole.Prompt(
+                            new SelectionPrompt<DirectoryScope>()
+                                .Title(menu.Title)
+                                .AddCancelResult(DirectoryScope.Unknown)
+                                .AddChoices(DirectoryScope.Original, DirectoryScope.Modified, DirectoryScope.Custom, DirectoryScope.Unknown)
+                                .UseConverter((scope)=> (scope == DirectoryScope.Unknown) ? "Back" : scope.ToString())
+                                .DefaultValue(DirectoryScope.Original));
+
+                DirectoryInfo selected_directory = null!;
+                switch (choice)
+                {
+                    case DirectoryScope.Original:
+                        {
+                            selected_directory = GetLocalSubDir(DirectoryScope.Original);
+                        }
+                        break;
+                    case DirectoryScope.Modified:
+                        {
+                            selected_directory = GetLocalSubDir(DirectoryScope.Modified);
+                        }
+                        break;
+                    case DirectoryScope.Custom:
+                        {
+                            //
+                            string path = AnsiConsole.Ask<string>("Please provide the custom fullpath:", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+                            path = path.Trim('\"');
+                            FileAttributes attributes = File.GetAttributes(path);
+                            if (attributes.HasFlag(FileAttributes.Directory))
+                            { 
+                                selected_directory = new DirectoryInfo(path);
+                            }
+                            else
+                            {
+                                selected_directory = new FileInfo(path).Directory!;
+                            }
+                        }
+                        break;
+                    default:
+                        menu.GoBack();
+                        return;
+                }
+
+                if (selected_directory != null)
+                {
+                    //UIMenu select_file_menu = UIMenuController.Create(title: "Select File", show: Menus.ShowSelectFileMenu);
+                    //ctx.TransitionTo(select_file_menu);
+                    ctx.blackboard.Set(Constants.SelectedDirectoryRootVar, selected_directory);
+                    menu.Complete();
+                }
+                else
+                {
+                    menu.GoBack();
+                }
+            });
+
+        internal static UIMenu PrintActivities() => UIMenuController.Create(title: "Print Activities"
+            , show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                List<string> selected_activities = ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar);
+
+                AnsiConsole.Status()
+                    .Start(menu.Title!, ctx =>
+                    {
+                        foreach(string activity in selected_activities)
+                        {
+                            ctx.Status($"Printing activity: {activity}");
+                            Thread.Sleep(5000);
+                        }
+                        // Simulate grinding
+                        Thread.Sleep(5000);
+                    });
+                menu.GoBack();
+            });
+
+        internal static UIMenu SelectActivities() => UIMenuController.Create(title: Constants.SelectActivitiesTitle
+            , show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                List<string> activity_ids = new List<string>(ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar));
+                activity_ids.Add("Back");
+                AnsiConsole.Clear();
+                MultiSelectionPrompt<string> activity_menu_selection
+                    = new MultiSelectionPrompt<string>()
+                                .Title(menu.Title)
+                                .AddChoices(activity_ids)
+                                .AddCancelResult(new List<string>());
+
+                List<string> choices = AnsiConsole.Prompt(activity_menu_selection);
+
+                if (choices.Count > 0
+                && !choices.Contains("Back"))
+                {
+                    //lac.selected_activity_id = choice;
+                    ctx.blackboard.Set(Constants.SelectedActivitiesVar, choices);
+                    menu.Complete();
+                }
+                else
+                {
+                    menu.GoBack();
+                }
+            });
+
+        internal static UIMenu SelectDateRange() => UIMenuController.Create(title: "Select Date Range",
+            show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+                AnsiConsole.MarkupLine(menu.Title!);
+                CalendarRangePrompt calendar_prompt = new CalendarRangePrompt(DateTime.Now);
+                calendar_prompt.AddCancelResult(DateRange.Empty);
+                DateRange date_range = AnsiConsole.Prompt(calendar_prompt);
+                if (date_range.Start != DateTime.MinValue
+                    && date_range.End != DateTime.MinValue)
+                {
+                    ctx.blackboard.Set(Constants.DateRangeVar, date_range);
+                    menu.Complete();
+                }
+                else
+                {
+                    menu.GoBack();
+                }
+            });
+    
+        internal static void GatherActivitiesByDateRange(UIContext ctx)
+        {
+            List<string> choices = new List<string>();
+
+            DateRange date_range = ctx.blackboard.Get<DateRange>(Constants.DateRangeVar);
+
+            DateTime dt = date_range.Start;
+            int days = (date_range.End - date_range.Start).Days;
+
+            for (int i = 0; i < Constants.LAST_ACTIVITIES_NUM; i++)
+            {
+                int month = Random.Shared.Next(date_range.Start.Month, date_range.End.Month);
+                int day_offset = Random.Shared.Next(0, days);
+
+                dt = dt.AddDays(day_offset);
+
+                choices.Add($"{dt.ToString()}");
+            }
+
+            ctx.blackboard.Set(Constants.GatheredActivityIDsVar, choices);
+        }
+
+        internal static void GatherActivitiesByLastCount(UIContext ctx)
+        {
+            List<string> choices = new List<string>();
+
+            for (int i = 0; i < Constants.LAST_ACTIVITIES_NUM; i++)
+            {
+                DateTime dt = DateTime.Now;
+                dt = dt.AddDays(i);
+                dt = dt.AddHours(Random.Shared.Next(-10, -1));
+                choices.Add($"{dt.ToString()}");
+            }
+
+            ctx.blackboard.Set(Constants.GatheredActivityIDsVar, choices);
+        }
+
+        internal static UIMenu SelectQueryType() => UIMenuController.Create(Constants.SelectQueryTypeTitle
+            ,show: (menu, ctx) =>
+            {
+                AnsiConsole.Clear();
+
+                {
+                    QueryType query_type = AnsiConsole.Prompt<QueryType>(new SelectionPrompt<QueryType>()
+                                    .Title(menu.Title!)
+                                    .AddCancelResult(QueryType.UNKNOWN)
+                                    .UseConverter(x => ((x == QueryType.UNKNOWN) ? "Back" : x.ToString()))
+                                    .AddChoices(new QueryType[] { QueryType.LAST_COUNT, QueryType.DATE_RANGE, QueryType.UNKNOWN }));
+
+                    if(query_type == QueryType.UNKNOWN)
+                    {
+                        menu.GoBack();
+                    }
+                    else
+                    {
+                        ctx.blackboard.Set(Constants.QueryTypeVar, query_type);
+                        menu.Complete();
+                    }
+                }
+            });
+
+        internal static void ShowMainMenu(this UIMenu menu, UIContext ctx)
         {
             AnsiConsole.Clear();
 
             string choice = AnsiConsole.Prompt(
                         new SelectionPrompt<string>()
-                            .Title(ctx.GetBreadcrumb())
+                            .Title(menu.Title!)
                             .AddChoices("Fix", "Download", "Dump", "List", "Exit")
                             .AddCancelResult("Cancel"));
 
@@ -569,62 +848,144 @@ namespace interactive_cli_menu
             {
                 case "Fix":
                     {
-                        FixMenu fm = new FixMenu()
-                        {
-                            Title = "Fix Menu",
-                            ctx = ctx
-                        };
+                        UIMenu fix_remote_menu = new MenuFlowBuilder()
+                            .Initial(Menus.SelectQueryType)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.QueryTypeVar) && ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) != QueryType.UNKNOWN
+                                    , "No Query Type given or no valid Query Type returned.")
+                            .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.DATE_RANGE
+                                , Menus.SelectDateRange)
+                            .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.LAST_COUNT
+                                , Menus.GatherActivitiesByLastCount, Menus.GatherActivitiesByDateRange)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredActivityIDsVar)
+                                    && ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar).Count > 0
+                                    , "No activities found")
+                            .Then(Menus.SelectActivities)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedActivitiesVar)
+                                    && ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count > 0
+                                    , "No activity selected")
+                            .Then(Menus.DownloadActivities)
+                            .Guard(ctx => (ctx.blackboard.HasKey(Constants.SelectedFitFilesVar)
+                                            && ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar).Count > 0)
+                                    && (ctx.blackboard.HasKey(Constants.AssociatedIDToIndexVar)
+                                            && ctx.blackboard.Get<Dictionary<string, int>>(Constants.AssociatedIDToIndexVar).Count > 0)
+                                    , "No activity downloaded")
+                            .Then(Menus.FixFiles)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.FixedActivityIDsVar)
+                                            && ctx.blackboard.Get<List<string>>(Constants.FixedActivityIDsVar).Count > 0
+                                    , "No activity fixed")
+                            .Then(Menus.UploadFiles)
+                            .If(ctx => ctx.blackboard.Get<List<string>>(Constants.ErrorsVar).Count > 0
+                            , Menus.ReportErrors)
+                            .Build("Fix Remote Menu");
 
-                        ctx.menu_stack.Push(fm);
+                        UIMenu fix_local_menu = new MenuFlowBuilder()
+                            .Initial(Menus.SelectDirectoryRoot)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedDirectoryRootVar) && ctx.blackboard.Get<DirectoryInfo>(Constants.SelectedDirectoryRootVar) != null
+                                    , "No valid directory root picked.")
+                            .Run(Menus.GatherFiles)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredFitFilesVar) && ctx.blackboard.Get<FileInfo[]>(Constants.GatheredFitFilesVar).Length > 0
+                                    , "No valid directory root picked.")
+                            .Then(Menus.SelectFiles)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedFitFilesVar) && ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar).Count > 0
+                                    , "No valid directory root picked.")
+                            .Then(Menus.FixFiles)
+                            .Build("Fix Local Menu");
+
+
+                        UIMenu fix_menu_flow = new MenuFlowBuilder()
+                            .Initial(Menus.SelectFixScope)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.FixScopeVar) && ctx.blackboard.Get<FixScope>(Constants.FixScopeVar) != FixScope.UNKNOWN
+                                    , "No Fix Scope given or no valid Fix Scope returned.")
+                            .If(ctx=>ctx.blackboard.Get<FixScope>(Constants.FixScopeVar) == FixScope.LOCAL
+                                , () => fix_local_menu
+                                , () => fix_remote_menu)
+                            //.If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.DATE_RANGE
+                            //    , Menus.SelectDateRange)
+                            //.If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.LAST_COUNT
+                            //    , Menus.GatherActivitiesByLastCount, Menus.GatherActivitiesByDateRange)
+                            //.Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredActivityIDsVar)
+                            //        && ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar).Count > 0
+                            //        , "No activities found")
+                            //.Then(Menus.SelectActivities)
+                            //.Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedActivitiesVar)
+                            //        && ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count > 0
+                            //        , "No activity selected")
+                            //.Then(Menus.DownloadActivities)
+                            .Build("Fix Activity Menu");
+
+                        ctx.TransitionTo(fix_menu_flow);
+
                     }
                     break;
                 case "Download":
                     {
-                        DownloadMenu dm = new DownloadMenu()
-                        {
-                            Title = "Download Menu",
-                            ctx = ctx,
-                            Initialize = () =>
-                            {
-                                ListActivitiesMenu lam = new ListActivitiesMenu()
-                                {
-                                    Title = "Download Menu",
-                                    ctx = ctx
-                                };
+                        UIMenu download_menu_flow = new MenuFlowBuilder()
+                            .Initial(Menus.SelectQueryType)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.QueryTypeVar) && ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) != QueryType.UNKNOWN
+                                    , "No Query Type given or no valid Query Type returned.")
+                            .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.DATE_RANGE
+                                , Menus.SelectDateRange)
+                            .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.LAST_COUNT
+                                , Menus.GatherActivitiesByLastCount, Menus.GatherActivitiesByDateRange)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredActivityIDsVar)
+                                    && ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar).Count > 0
+                                    , "No activities found")
+                            .Then(Menus.SelectActivities)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedActivitiesVar)
+                                    && ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count > 0
+                                    , "No activity selected")
+                            .Then(Menus.DownloadActivities)
+                            .Guard(ctx => ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count == ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar).Count
+                                    , "Some activities were not downloaded. Check the outputs") //Asserting we downloaded everything
+                            .Build("Download Menu");
 
-                                ctx.menu_stack.Push(lam);
-                            }
-                        };
-
-                        ctx.menu_stack.Push(dm);
+                        ctx.TransitionTo(download_menu_flow);
                     }
                     break;
                 case "Dump":
                     {
-                        DumpMenu dm = new DumpMenu()
-                        {
-                            Title = "Dump Menu",
-                            ctx = ctx
-                        };
-
-                        ctx.menu_stack.Push(dm);
+                        UIMenu dump_menu = new MenuFlowBuilder()
+                            .Initial(Menus.SelectDirectoryRoot)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedDirectoryRootVar) && ctx.blackboard.Get<DirectoryInfo>(Constants.SelectedDirectoryRootVar) != null
+                                    , "No valid directory root picked.")
+                            .Run(Menus.GatherFiles)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredFitFilesVar) && ctx.blackboard.Get<FileInfo[]>(Constants.GatheredFitFilesVar).Length > 0
+                                    , "No valid directory root picked.")
+                            .Then(Menus.SelectFiles)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedFitFilesVar) && ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar).Count > 0
+                                    , "No valid directory root picked.")
+                            .Then(Menus.PrintActivityFiles)
+                            .Build("Dump Menu");
+                        ctx.TransitionTo(dump_menu);
                     }
                     break;
                 case "List":
                     {
-                        ListActivitiesMenu new_menu = new ListActivitiesMenu()
-                        {
-                            Title = "List Activities",
-                            ctx = ctx
-                        };
+                        UIMenu listing_menu_flow = new MenuFlowBuilder()
+                            .Initial(Menus.SelectQueryType)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.QueryTypeVar) && ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) != QueryType.UNKNOWN
+                                    , "No Query Type given or no valid Query Type returned.")
+                            .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.DATE_RANGE
+                                , Menus.SelectDateRange)
+                            .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.LAST_COUNT
+                                , Menus.GatherActivitiesByLastCount, Menus.GatherActivitiesByDateRange)
+                            .Guard(ctx=> ctx.blackboard.HasKey(Constants.GatheredActivityIDsVar)
+                                    && ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar).Count > 0
+                                    , "No activities found")
+                            .Then(Menus.SelectActivities)
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedActivitiesVar)
+                                    && ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count > 0
+                                    , "No activity selected")
+                            .Then(Menus.PrintActivities)
+                            .Build("List Activities");
 
-                        ctx.menu_stack.Push(new_menu);
+                        ctx.TransitionTo(listing_menu_flow);
                     }
                     break;
                 case "Cancel":
                 case "Exit":
                     {
-                        RequestExit = true;
+                        menu.RequestExit = true;
                     }
                     break;
             }
@@ -637,21 +998,62 @@ namespace interactive_cli_menu
         
         public bool RequestExit;
 
+        public static UIMenu Create(string? title = null
+            , Action<UIMenu, UIContext, UIMenu>? update = null
+            , Action<UIMenu, UIContext>? show = null 
+            , Action<UIMenu, UIContext>? onEnter = null 
+            , Action<UIMenu, UIContext>? onExit = null
+            , UIMenu? parent = null)
+        {
+            UIMenu menu = new UIMenu()
+            {
+                Title = title,
+                Update = update ?? UIMenu.Empty,
+                Show = show ?? UIMenu.Empty,
+                OnEnter = onEnter ?? UIMenu.Empty,
+                OnExit = onExit ?? UIMenu.Empty,
+                Parent = parent ?? null!
+            };
+            return menu;
+        }
+
         public UIMenuController(UIContext _ctx)
         {
             ctx = _ctx;
-            MainMenu m = new MainMenu()
-            {
-                Title = "Strava Tools",
-                ctx = _ctx
-            };
-            ctx.TransitionTo(m);
+            UIMenu main_menu = Create("Strava Tools", show: Menus.ShowMainMenu);
+            ctx.TransitionTo(main_menu);
         }
 
         public void Show()
         {
+            while (ctx.menu_queue.Count > 0)
+            {
+                MenuTransition mt = ctx.menu_queue.Dequeue();
+                if(mt.Type == MenuTransitionType.FROM)
+                {
+                    UIMenu menu = ctx.menu_stack.Pop();
+                    if(menu.Parent != null 
+                        && menu.Parent.Update != null)
+                    {
+                        menu.Parent.Update(menu, ctx, menu.Parent);
+                    }
+                    menu.OnExit?.Invoke(menu, ctx);
+                }
+                else if (mt.Type == MenuTransitionType.TO)
+                {
+                    UIMenu menu = mt.Menu;
+                    ctx.menu_stack.Push(menu);
+                    if (menu.Parent != null
+                        && menu.Parent.Update != null)
+                    {
+                        menu.Parent.Update(menu, ctx, menu.Parent);
+                    }
+                    menu.OnEnter?.Invoke(menu, ctx);
+                }
+            }
+
             UIMenu m = ctx.menu_stack.Peek();
-            m.Show();
+            m.Show(m, ctx);
 
             if (m.RequestBacktrack)
             {
@@ -672,8 +1074,8 @@ namespace interactive_cli_menu
         {
             var today = DateTime.Now;
 
-            UIContext uctx = new UIContext();
-            UIMenuController ui = new UIMenuController(uctx);
+            UIContext glob_uctx = new UIContext();
+            UIMenuController ui = new UIMenuController(glob_uctx);
 
             while (!ui.RequestExit)
             {
