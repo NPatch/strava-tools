@@ -884,10 +884,10 @@ namespace interactive_cli_menu
                                     , "No valid directory root picked.")
                             .Run(Menus.GatherFiles)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredFitFilesVar) && ctx.blackboard.Get<FileInfo[]>(Constants.GatheredFitFilesVar).Length > 0
-                                    , "No valid directory root picked.")
+                                    , "No files found in the directory.")
                             .Then(Menus.SelectFiles)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedFitFilesVar) && ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar).Count > 0
-                                    , "No valid directory root picked.")
+                                    , "No files were selected.")
                             .Then(Menus.FixFiles)
                             .Build("Fix Local Menu");
 
