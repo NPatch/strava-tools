@@ -12,11 +12,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+//using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web;
 
 namespace StravaTools.Helpers
 {
@@ -25,7 +28,7 @@ namespace StravaTools.Helpers
         static readonly TimeSpan offset_before_default = TimeSpan.FromMinutes(10);
         static readonly TimeSpan offset_after_default = TimeSpan.FromMinutes(10);
 
-        static readonly string baseUrl = "https://www.strava.com";
+        public static readonly string baseUrl = "https://www.strava.com";
         static readonly string baseAPIUrl = "https://www.strava.com/api/v3";
 
         const string strava_tokens_name = "strava_tokens.json";
@@ -61,15 +64,29 @@ namespace StravaTools.Helpers
             ClientID = client_id;
             ClientSecret = client_secret;
 
+            //strava_cookies = LoadLocalCookies(cookies_fi);
+            //if (strava_cookies != null
+            //    && ((strava_cookies.Length > 0
+            //    && ShouldUpdateForExpiry(strava_cookies)) || strava_cookies.Length == 0))
+            //{
+            //    CookieParam[] latest_cookies = await CaptureNewCookies(strava_cookies, token);
+            //    UpdateLocalCookies(latest_cookies, ref strava_cookies, cookies_fi);
+            //}
+            await LoadOrRefreshCookies(token);
+            Tokens = LoadLocalTokens(tokens_fi);
+        }
+
+        public static async Task LoadOrRefreshCookies(CancellationToken token = default)
+        {
             strava_cookies = LoadLocalCookies(cookies_fi);
-            if (strava_cookies != null
+            if (strava_cookies == null ||
+                (strava_cookies != null
                 && ((strava_cookies.Length > 0
-                && ShouldUpdateForExpiry(strava_cookies)) || strava_cookies.Length == 0))
+                && ShouldUpdateForExpiry(strava_cookies)) || strava_cookies.Length == 0)))
             {
                 CookieParam[] latest_cookies = await CaptureNewCookies(strava_cookies, token);
                 UpdateLocalCookies(latest_cookies, ref strava_cookies, cookies_fi);
             }
-            Tokens = LoadLocalTokens(tokens_fi);
         }
 
         public static DownloadedFit GetDownloadedFitPair(FileInfo original)
@@ -339,6 +356,16 @@ namespace StravaTools.Helpers
             }
         }
 
+        public record CookieInfo(string Name
+            , string Value
+            , string Domain
+            , string Path
+            , bool Secure
+            , bool HttpOnly
+            , double Expires
+            , string SourceScheme);
+        public record CookieList(List<CookieInfo> Cookies);
+
         public static async Task<CookieParam[]> CaptureNewCookies(CookieParam[] cookie_params, CancellationToken token = default)
         {
             Log.Information("Getting latest Strava cookies");
@@ -359,7 +386,7 @@ namespace StravaTools.Helpers
                 {
                     //Url res_uri = new Url(response.Response.Url);
                     //if (res_uri.Authority.Contains("strava.com"))
-                    if (response.Response.Url.Contains("strava.com/dashboard/feed")
+                    if (response.Response.Url.Contains("strava.com/dashboard")
                     && response.Response.Status == HttpStatusCode.OK)
                     {
                         location_found = true;
@@ -390,14 +417,25 @@ namespace StravaTools.Helpers
                     //await Task.Delay(5000);
                     token.ThrowIfCancellationRequested();
 
-                    CookieParam[] captured_cookie_params = await page.GetCookiesAsync(
-                    //new string[]
-                    //{
-                    //    "www.strava.com",
-                    //    ".strava.com"
-                    //}
-                    );
-                    return captured_cookie_params;
+                    CookieParam[] captured_cookie_params = await page.GetCookiesAsync("www.strava.com", ".strava.com");
+
+                    CookieList result = await page.Client.SendAsync<CookieList>("Network.getAllCookies");
+                    foreach (var c in result.Cookies.Where(x=>x.Domain.Contains("strava")))
+                        Console.WriteLine($"{c.Domain}  {c.Name}  secure={c.Secure}");
+
+                    var cookieParams = result.Cookies.Where(c => c.Domain.Contains("strava")).Select(c => new CookieParam
+                    {
+                        Name = c.Name,
+                        Value = c.Value,
+                        Domain = c.Domain,
+                        Path = c.Path,
+                        Secure = c.Secure,
+                        HttpOnly = c.HttpOnly,
+                        Expires = c.Expires,
+                        SourceScheme = (Enum.TryParse<CookieSourceScheme>(c.SourceScheme, out var s)) ? s : null
+                    }).ToArray();
+
+                    return cookieParams;
                 }
             }
             catch (OperationCanceledException)
@@ -882,7 +920,7 @@ namespace StravaTools.Helpers
                             cookie_header += ";";
                         }
                         cookie_header += $"{cp.Name}={cp.Value}";
-                        handler.CookieContainer.Add(new Cookie()
+                        handler.CookieContainer.Add(new System.Net.Cookie()
                         {
                             Domain = cp.Domain,
                             Path = cp.Path,
@@ -1093,7 +1131,7 @@ namespace StravaTools.Helpers
                         cookie_header += ";";
                     }
                     cookie_header += $"{cp.Name}={cp.Value}";
-                    handler.CookieContainer.Add(new Cookie()
+                    handler.CookieContainer.Add(new System.Net.Cookie()
                     {
                         Domain = cp.Domain,
                         Path = cp.Path,
@@ -1273,7 +1311,7 @@ namespace StravaTools.Helpers
                             cookie_header += ";";
                         }
                         cookie_header += $"{cp.Name}={cp.Value}";
-                        handler.CookieContainer.Add(new Cookie()
+                        handler.CookieContainer.Add(new System.Net.Cookie()
                         {
                             Domain = cp.Domain,
                             Path = cp.Path,
