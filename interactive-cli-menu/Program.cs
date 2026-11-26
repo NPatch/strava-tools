@@ -721,19 +721,35 @@ namespace interactive_cli_menu
             {
                 AnsiConsole.Clear();
 
-                List<string> selected_activities = ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar);
+                AnsiConsole.WriteLine(menu.Title!);
 
-                AnsiConsole.Status()
-                    .Start(menu.Title!, ctx =>
-                    {
-                        foreach(string activity in selected_activities)
-                        {
-                            ctx.Status($"Printing activity: {activity}");
-                            Thread.Sleep(5000);
-                        }
-                        // Simulate grinding
-                        Thread.Sleep(5000);
-                    });
+                List<ActivitySummary> selected_activities = new List<ActivitySummary>(ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar));
+
+                string pattern = "dd/MM/yyyy hh:mm";
+
+                var table = new Table();
+
+                table.ShowHeaders = true;
+
+                // Add columns
+                table.AddColumn("ID");
+                table.AddColumn("Name");
+                table.AddColumn("Start Date");
+                table.AddColumn("Distance");
+                table.AddColumn("Elapsed Time");
+
+                // Add rows
+                foreach(ActivitySummary summary in selected_activities)
+                {
+                    string start_date = System.DateTime.ParseExact(s: summary.StartDateLocal, format: pattern, provider: null).ToString("f");
+                    string distance = CommonUtilities.GetDistanceInKm(summary.Distance);
+                    string elapsed_time = CommonUtilities.GetTotalSecondsInDuration(summary.ElapsedTime);
+                    table = table.AddRow(summary.Id.ToString(), summary.Name, start_date, distance, elapsed_time);
+                }
+
+                AnsiConsole.Write(table);
+
+                Thread.Sleep(10000);
                 menu.GoBack();
             });
 
