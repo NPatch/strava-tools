@@ -90,6 +90,7 @@ namespace interactive_cli_menu
 
     internal class UIContext
     {
+        internal WorkContext work_ctx = null!;
         internal Stack<UIMenu> menu_stack = new Stack<UIMenu>();
         internal Queue<MenuTransition> menu_queue = new Queue<MenuTransition>();
         internal Blackboard blackboard = new Blackboard();
@@ -215,6 +216,7 @@ namespace interactive_cli_menu
             });
             return this;
         }
+
 
         public MenuFlowBuilder Then(Func<UIMenu> menu)
         {
@@ -525,10 +527,17 @@ namespace interactive_cli_menu
                 }
             });
 
-        private static DirectoryInfo GetLocalSubDir(DirectoryScope scope)
+        private static DirectoryInfo GetLocalSubDir(DirectoryScope scope, WorkContext wctx)
         {
-            if (scope == DirectoryScope.Unknown) return null!;
-            return GetLocalSubDir(scope.ToString());
+            switch (scope)
+            {
+                case DirectoryScope.Original:
+                    return wctx.original_backup_dir;
+                case DirectoryScope.Modified:
+                    return wctx.modified_backup_dir;
+                default:
+                    return null!;
+            }
         }
 
         private static DirectoryInfo GetLocalSubDir(string folder)
@@ -661,12 +670,12 @@ namespace interactive_cli_menu
                 {
                     case DirectoryScope.Original:
                         {
-                            selected_directory = GetLocalSubDir(DirectoryScope.Original);
+                            selected_directory = GetLocalSubDir(DirectoryScope.Original, ctx.work_ctx);
                         }
                         break;
                     case DirectoryScope.Modified:
                         {
-                            selected_directory = GetLocalSubDir(DirectoryScope.Modified);
+                            selected_directory = GetLocalSubDir(DirectoryScope.Modified, ctx.work_ctx);
                         }
                         break;
                     case DirectoryScope.Custom:
@@ -1068,13 +1077,45 @@ namespace interactive_cli_menu
         }
     }
 
+    public class WorkContext
+    {
+        public DateTime timeCreated { get; set; } = DateTime.MinValue;
+
+        public bool HelpOrVersion { get; set; }
+
+        public DirectoryInfo localappdata_dir { get; set; } = null;
+
+        public DirectoryInfo backup_dir { get; set; } = null;
+        public DirectoryInfo original_backup_dir { get; set; } = null;
+        public DirectoryInfo modified_backup_dir { get; set; } = null;
+
+        public CancellationTokenSource CancellationTokenSource = new CancellationTokenSource();
+
+        public CancellationToken Token { get { return CancellationTokenSource.Token; } }
+
+        public string ClientID { get; set; } = null;
+        public string ClientSecret { get; set; } = null;
+    }
+
     internal class Program
     {
         static void Main(string[] args)
         {
             var today = DateTime.Now;
+            WorkContext ctx = new WorkContext();
+
+            ctx.localappdata_dir = ConfigurationUtilities.GetOrCreateLocalAppDataFolder("strava-tools");
+            ctx.backup_dir = ConfigurationUtilities.GetOrCreateSubdir(ctx.localappdata_dir, "Backups");
+            ctx.original_backup_dir = ConfigurationUtilities.GetOrCreateSubdir(ctx.backup_dir, "Original");
+            ctx.modified_backup_dir = ConfigurationUtilities.GetOrCreateSubdir(ctx.backup_dir, "Modified");
+            ConfigurationUtilities.GetOrCreateLog(ctx.localappdata_dir, "strava-tools_.log");
+
+            StravaHelper.InitializeFilesAndDirectories(ctx.localappdata_dir);
+
+            StravaHelper.LoadOrRefreshCookies().GetAwaiter().GetResult();
 
             UIContext glob_uctx = new UIContext();
+            glob_uctx.work_ctx = ctx;
             UIMenuController ui = new UIMenuController(glob_uctx);
 
             while (!ui.RequestExit)
