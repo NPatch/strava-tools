@@ -63,9 +63,9 @@ namespace StravaTools.Utilities.Browser
 
                 {//Query Local State for profile name and query profile preferences for extension path
                     ChromeProfilePath = Environment.ExpandEnvironmentVariables(ChromeProfilePath);
-                    ChromeProfileDirectory = ChromeUtilities.QueryProfileDirectoryFromName(ChromeProfilePath, ChromeProfileName);
+                    ChromeProfileDirectory = ChromeUtilities.QueryProfileDirectoryFromName2(ChromeProfilePath, ChromeProfileName);
 
-                    UBlockVersionPath = ChromeUtilities.QueryUBlockLitePath(ChromeProfilePath, ChromeProfileDirectory, UBlockLiteExtensionID);
+                    UBlockVersionPath = ChromeUtilities.QueryUBlockLitePath2(ChromeProfilePath, ChromeProfileDirectory, UBlockLiteExtensionID);
                 }
 
                 // Get all instances of Chrome running on the local computer.
