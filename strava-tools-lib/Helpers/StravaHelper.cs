@@ -1,6 +1,8 @@
-﻿using com.strava.v3.api.Activities;
+﻿using com.strava.v1;
+using com.strava.v3.api.Activities;
 using com.strava.v3.api.Clients;
 using com.strava.v3.api.Upload;
+using com.strava.v3.api.Utilities;
 using Flurl;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -23,6 +25,26 @@ using System.Web;
 
 namespace StravaTools.Helpers
 {
+    public enum QueryType
+    {
+        LAST_COUNT,
+        DATE_RANGE,
+        UNKNOWN
+    }
+
+    [JsonObject]
+    internal class ModelPage
+    {
+        [JsonProperty("models")]
+        internal ActivitySummary[] Models = [];
+        [JsonProperty("page")]
+        internal int Page = 1;
+        [JsonProperty("perPage")]
+        internal int PerPage = 20;
+        [JsonProperty("total")]
+        internal int TotalActivities = 0;
+    }
+
     public static class StravaHelper
     {
         static readonly TimeSpan offset_before_default = TimeSpan.FromMinutes(10);
@@ -1491,6 +1513,274 @@ namespace StravaTools.Helpers
             {
                 Log.Error($"Exception#ListActivities: " + e.Message);
             }
+        }
+
+        public static async Task<List<ActivitySummary>> ListActivities(QueryType query_type, DateTime RangeStart = default, DateTime RangeEnd = default, int amount = 5, CancellationToken token = default)
+        {
+            Url list_activities = StravaHelper.ConstructStravaUri(
+                    $"athlete/training_activities"
+                );
+
+            CookieParam[] cookie_params = StravaHelper.strava_cookies;
+
+            //if (cookie_params == null
+            //        || cookie_params.Length == 0
+            //        || ShouldUpdateForExpiry(cookie_params))
+            //{
+            //    await RefreshCookies(token);
+            //}
+
+            token.ThrowIfCancellationRequested();
+
+            string csrfValue = "";
+            string search_session_id = "";
+            if (false)
+            {
+                IBrowser browser = null!;
+                try
+                {
+                    var sessionId = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+
+                    token.ThrowIfCancellationRequested();
+                    browser = await BrowserUtilities.LaunchOrConnect(headless: true, full_viewport: true);
+                    var pages = await browser.PagesAsync();
+                    var page = pages[0];
+
+                    token.ThrowIfCancellationRequested();
+
+                    if (cookie_params != null)
+                    {
+                        await page.SetCookieAsync(cookie_params);
+                    }
+
+                    page.Request += (sender, e) =>
+                    {
+                        var url = e.Request.Url;
+                        if (!url.Contains("search_session_id=")) return;
+
+                        var query = HttpUtility.ParseQueryString(new Uri(url).Query);
+                        sessionId.TrySetResult(query["search_session_id"]!);
+                    };
+
+                    await page.GoToAsync(list_activities.AppendQueryParam("page", 1).ToString(), WaitUntilNavigation.Networkidle0);
+
+                    try
+                    {
+                        search_session_id = await sessionId.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+                        IElementHandle element = await page.QuerySelectorAsync("meta[name=\"csrf-token\"]");
+                        IJSHandle csrf = await element.GetPropertyAsync("content");
+                        csrfValue = await csrf.JsonValueAsync<string>();
+
+                    }
+                    catch (TimeoutException) { }
+
+                    token.ThrowIfCancellationRequested();
+                }
+                catch (OperationCanceledException)
+                {
+                    Log.Error("User cancelled.");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex.ToString());
+                }
+                finally
+                {
+                    await BrowserUtilities.ShutdownBrowser(browser);
+                    Log.Debug("Cleanup complete. Exiting.");
+                }
+            }
+
+            // Create an HttpClientHandler object and set to use default credentials
+            HttpClientHandler handler = new HttpClientHandler()
+            {
+                AutomaticDecompression = DecompressionMethods.GZip
+                           | DecompressionMethods.Deflate
+                           | DecompressionMethods.Brotli,
+            };
+            //handler.AllowAutoRedirect = false;
+            handler.UseCookies = true;
+            string cookie_header = "";
+            {//Setting cookies on handler and creating the cookie header string
+                for (int i = 0; i < cookie_params.Length; i++)
+                {
+                    CookieParam cp = cookie_params[i];
+                    if (i > 0)
+                    {
+                        cookie_header += ";";
+                    }
+                    cookie_header += $"{cp.Name}={cp.Value}";
+                    handler.CookieContainer.Add(new System.Net.Cookie()
+                    {
+                        Domain = cp.Domain,
+                        Path = cp.Path,
+                        Expires = CommonUtilities.GetTimestamp((long)cp.Expires),
+                        HttpOnly = cp.HttpOnly.Value,
+                        Value = cp.Value,
+                        Secure = cp.SourceScheme.Value == CookieSourceScheme.Secure,
+                        Name = cp.Name,
+                        Expired = CommonUtilities.GetTimestamp((long)cp.Expires) < DateTime.UtcNow,
+                        Version = 1
+                    });
+                }
+                cookie_header.Remove(cookie_header.Length - 1);
+            }
+
+            // Create an HttpClient object
+            HttpClient sharedClient = new(handler)
+            {
+                BaseAddress = new Uri(StravaHelper.baseUrl),
+            };
+
+            sharedClient.DefaultRequestHeaders.Remove("User-Agent");
+
+            List<ActivitySummary> activities = new List<ActivitySummary>();
+
+            try
+            {
+
+
+                int cur_page = 1;
+                int max_page = int.MaxValue;
+
+                while (cur_page < max_page)
+                {
+                    HttpRequestMessage list_request = new HttpRequestMessage()
+                    {
+                        Method = HttpMethod.Get,
+                    };
+
+                    list_request.Headers.Add("Accept", "text/javascript,application/javascript,application/ecmascript,application/x-ecmascript");
+                    list_request.Headers.Add("Accept-Encoding", "gzip, deflate, br, zstd");
+                    list_request.Headers.Add("Accept-Language", "en-US,en;q=0.9");
+                    list_request.Headers.Add("Connection", "keep-alive");
+                    list_request.Headers.Add("Cache-Control", "no-cache");
+                    list_request.Headers.Add("Cookie", cookie_header);
+                    list_request.Headers.Add("Host", "www.strava.com");
+                    //list_request.Headers.Add("Origin", "https://www.strava.com/");
+                    list_request.Headers.Add("Pragma", "no-cache");
+                    list_request.Headers.Add("Referer", Url.Combine(StravaHelper.baseUrl, "athlete/training"));
+                    list_request.Headers.Add("X-Requested-With", "XMLHttpRequest");
+                    list_request.Headers.Add("Priority", "u=0, i");
+                    list_request.Headers.Add("Sec-Fetch-Dest", "document");
+                    list_request.Headers.Add("Sec-Fetch-Mode", "navigate");
+                    list_request.Headers.Add("Sec-Fetch-Site", "same-origin");
+                    list_request.Headers.Add("Sec-Fetch-User", "?1");
+                    list_request.Headers.Add("Upgrade-Insecure-Requests", "1");
+                    list_request.Headers.Add("TE", "trailers");
+
+                    if (!string.IsNullOrEmpty(csrfValue))
+                    {
+                        list_request.Headers.Add("X-CSRF-Token", csrfValue);
+                    }
+
+                    list_request.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0");
+
+
+                    list_request.RequestUri = new Uri($"athlete/training_activities?page={cur_page}", UriKind.Relative);
+                    HttpResponseMessage list_response = await sharedClient.SendAsync(list_request
+                        , HttpCompletionOption.ResponseContentRead
+                        , token);
+                    list_response.EnsureSuccessStatusCode();
+
+                    byte[] bytes = await list_response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+                    string json = Encoding.UTF8.GetString(bytes);
+                    ModelPage model_page = JsonConvert.DeserializeObject<ModelPage>(json, new JsonSerializerSettings()
+                    {
+                        ContractResolver = new ActivitySummaryContractResolver()
+                    })!;
+
+                    if (max_page == int.MaxValue)
+                    {
+                        int intended_page_num = (model_page.TotalActivities / model_page.PerPage) + 1;
+                        max_page = intended_page_num;
+
+                        if (cur_page >= intended_page_num) break;
+                    }
+
+                    switch (query_type)
+                    {
+                        case QueryType.LAST_COUNT:
+                            {
+                                if (activities.Count > amount)
+                                {
+                                    activities.RemoveRange(amount, activities.Count - amount);
+                                }
+                                else if (activities.Count < amount)
+                                {
+                                    int diff = amount - activities.Count;
+                                    int wanted_activity_count = (diff >= model_page.PerPage) ? model_page.PerPage : diff;
+                                    for (int i = 0; i < wanted_activity_count; i++)
+                                    {
+                                        activities.Add(model_page.Models[i]);
+                                    }
+                                }
+                            }
+                            break;
+                        case QueryType.DATE_RANGE:
+                            {
+                                for (int i = 0; i < model_page.Models.Length; i++)
+                                {
+                                    ActivitySummary summary = model_page.Models[i];
+                                    long after = DateConverter.GetSecondsSinceUnixEpoch(RangeStart);
+                                    long before = DateConverter.GetSecondsSinceUnixEpoch(RangeEnd);
+                                    DateTime local_act_dt = DateTime.Parse(summary.StartDate);
+                                    long act_ts = DateConverter.GetSecondsSinceUnixEpoch(local_act_dt);
+                                    if (act_ts >= after
+                                        && act_ts <= before)
+                                    {
+                                        activities.Add(model_page.Models[i]);
+                                    }
+                                }
+                            }
+                            break;
+                        default: break;
+                    }
+
+                    //Console.WriteLine($"{jsonResponse}\n");
+                    token.ThrowIfCancellationRequested();
+                    //Console.WriteLine($"Access:{WorkContext.AccessToken}   Refresh:{WorkContext.RefreshToken} Expires:{WorkContext.TokensExpiryDate.ToLocalTime().ToString()}"); 
+                    list_response.Dispose();
+                    list_request.Dispose();
+
+
+                    if (query_type == QueryType.LAST_COUNT
+                        && activities.Count == amount)
+                    {
+                        break;
+                    }
+                    else if (query_type == QueryType.DATE_RANGE)
+                    {
+                        long after = DateConverter.GetSecondsSinceUnixEpoch(RangeStart);
+                        long before = DateConverter.GetSecondsSinceUnixEpoch(RangeEnd);
+                        {
+                            ActivitySummary summary_0 = model_page.Models[0];
+                            DateTime local_act_dt = DateTime.Parse(summary_0.StartDate);
+                            long act_ts = DateConverter.GetSecondsSinceUnixEpoch(local_act_dt);
+                            if (act_ts < after)
+                            {
+                                break;
+                            }
+                        }
+                    }
+
+                    cur_page++;
+                }
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(e);
+            }
+            finally
+            {
+                sharedClient.Dispose();
+            }
+
+            sharedClient.Dispose();
+
+            return activities;
         }
 
         public static async Task UploadActivity(StravaClient client, FileInfo file, CancellationToken token = default)
