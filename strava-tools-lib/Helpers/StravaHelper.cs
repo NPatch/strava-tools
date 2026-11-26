@@ -729,8 +729,15 @@ namespace StravaTools.Helpers
 
                 await page.SetRequestInterceptionAsync(true);
 
-                // allows regular downloads for a headless mode
-                await page.Client.SendAsync("Page.setDownloadBehavior", new { behavior = "allow", downloadPath = dl.DirectoryName });
+                var session = await browser.Target.CreateCDPSessionAsync();
+                await session.SendAsync(method: "Browser.setDownloadBehavior", args : new
+                {
+                    behavior = "allow",
+                    downloadPath = dl.DirectoryName
+                }, waitForCallback:true, options: null);
+
+                //// allows regular downloads for a headless mode
+                //await page.Client.SendAsync(method: "Page.setDownloadBehavior", args: new { behavior = "allow", downloadPath = dl.DirectoryName });
 
                 token.ThrowIfCancellationRequested();
                 {
