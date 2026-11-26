@@ -1,18 +1,26 @@
-﻿using Spectre.Console;
+﻿using com.strava.v3.api.Activities;
+using com.strava.v3.api.Utilities;
+using Flurl;
+using Newtonsoft.Json;
+using PuppeteerSharp;
+using Serilog;
+using Spectre.Console;
 using SpectreConsoleExtensions;
+using StravaTools;
+using StravaTools.Helpers;
+using StravaTools.Utilities.Browser;
+using StravaTools.Utilities.Configuration;
+using System.Buffers.Text;
+using System.CommandLine.Parsing;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Xml.Linq;
 
 namespace interactive_cli_menu
 {
-    public enum QueryType
-    {
-        LAST_COUNT,
-        DATE_RANGE,
-        UNKNOWN
-    }
-
     internal static class Constants
     {
         internal const int LAST_ACTIVITIES_NUM = 5;
@@ -24,7 +32,8 @@ namespace interactive_cli_menu
         internal const string GatheredFitFilesVar = "GatheredFitFiles";
         internal const string SelectedFitFilesVar = "SelectedFitFiles";
         internal const string SelectedActivitiesVar = "SelectedActivities";
-        internal const string GatheredActivityIDsVar = "GatheredActivityIDs";
+        //internal const string GatheredActivityIDsVar = "GatheredActivityIDs";
+        internal const string GatheredActivitySummariesVar = "GatheredActivitySummaries";
         internal const string FixScopeVar = "FixScope";
         internal const string DateRangeVar = "DateRange";
         internal const string QueryTypeVar = "QueryType";
@@ -36,11 +45,6 @@ namespace interactive_cli_menu
         internal const string ErrorsVar = "Errors";
 
         internal const string ActivityUnknownID = "<unknown>";
-    }
-
-    internal class LocalContextWrapper<T>
-    {
-        internal T Value = default!;
     }
 
     internal class Blackboard
@@ -738,19 +742,31 @@ namespace interactive_cli_menu
             {
                 AnsiConsole.Clear();
 
-                List<string> activity_ids = new List<string>(ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar));
-                activity_ids.Add("Back");
-                AnsiConsole.Clear();
-                MultiSelectionPrompt<string> activity_menu_selection
-                    = new MultiSelectionPrompt<string>()
-                                .Title(menu.Title)
-                                .AddChoices(activity_ids)
-                                .AddCancelResult(new List<string>());
+                ActivitySummary back_choice = new ActivitySummary()
+                {
+                    Id = -1
+                };
 
-                List<string> choices = AnsiConsole.Prompt(activity_menu_selection);
+                //List<string> activity_ids = new List<string>(ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar));
+                List<ActivitySummary> activities = new List<ActivitySummary>(ctx.blackboard.Get<List<ActivitySummary>>(Constants.GatheredActivitySummariesVar));
+                activities.Add(back_choice);
+                AnsiConsole.Clear();
+                MultiSelectionPrompt<ActivitySummary> activity_menu_selection
+                    = new MultiSelectionPrompt<ActivitySummary>()
+                                .Title($"{menu.Title}\n  [[ ]] {"Activity ID",-16}\t{"Activity Name",-20}\t{"TimeCreated(Local)",-20}\t{"Distance",-16}{"Duration",-10}")
+                                .AddChoices(activities)
+                                .WrapAround()
+                                .UseConverter((summary) =>
+                                {
+                                    if (summary == back_choice) return "Back";
+                                    return $"{summary.Id, -16}\t{summary.Name,-20}\t{summary.StartDateLocal,-20}\t{CommonUtilities.GetDistanceInKm(summary.Distance), -16}{CommonUtilities.GetTotalSecondsInDuration(summary.ElapsedTime), -10}";
+                                })
+                                .AddCancelResult(new List<ActivitySummary>());
+
+                List<ActivitySummary> choices = AnsiConsole.Prompt(activity_menu_selection);
 
                 if (choices.Count > 0
-                && !choices.Contains("Back"))
+                && !choices.Contains(back_choice))
                 {
                     //lac.selected_activity_id = choice;
                     ctx.blackboard.Set(Constants.SelectedActivitiesVar, choices);
@@ -784,39 +800,55 @@ namespace interactive_cli_menu
     
         internal static void GatherActivitiesByDateRange(UIContext ctx)
         {
-            List<string> choices = new List<string>();
+            //List<string> choices = new List<string>();
 
             DateRange date_range = ctx.blackboard.Get<DateRange>(Constants.DateRangeVar);
 
-            DateTime dt = date_range.Start;
-            int days = (date_range.End - date_range.Start).Days;
+            //DateTime dt = date_range.Start;
+            //int days = (date_range.End - date_range.Start).Days;
 
-            for (int i = 0; i < Constants.LAST_ACTIVITIES_NUM; i++)
-            {
-                int month = Random.Shared.Next(date_range.Start.Month, date_range.End.Month);
-                int day_offset = Random.Shared.Next(0, days);
+            //for (int i = 0; i < Constants.LAST_ACTIVITIES_NUM; i++)
+            //{
+            //    int month = Random.Shared.Next(date_range.Start.Month, date_range.End.Month);
+            //    int day_offset = Random.Shared.Next(0, days);
 
-                dt = dt.AddDays(day_offset);
+            //    dt = dt.AddDays(day_offset);
 
-                choices.Add($"{dt.ToString()}");
-            }
+            //    choices.Add($"{dt.ToString()}");
+            //}
 
-            ctx.blackboard.Set(Constants.GatheredActivityIDsVar, choices);
+            List<ActivitySummary> activities = StravaHelper.ListActivities(QueryType.DATE_RANGE
+                , RangeStart: date_range.Start
+                , RangeEnd: date_range.End).GetAwaiter().GetResult();
+            //foreach (ActivitySummary act_sum in activities)
+            //{
+            //    choices.Add(act_sum.Id.ToString());
+            //}
+
+            //ctx.blackboard.Set(Constants.GatheredActivityIDsVar, choices);
+            ctx.blackboard.Set(Constants.GatheredActivitySummariesVar, activities);
         }
 
         internal static void GatherActivitiesByLastCount(UIContext ctx)
         {
-            List<string> choices = new List<string>();
+            //List<string> choices = new List<string>();
 
-            for (int i = 0; i < Constants.LAST_ACTIVITIES_NUM; i++)
-            {
-                DateTime dt = DateTime.Now;
-                dt = dt.AddDays(i);
-                dt = dt.AddHours(Random.Shared.Next(-10, -1));
-                choices.Add($"{dt.ToString()}");
-            }
+            //for (int i = 0; i < Constants.LAST_ACTIVITIES_NUM; i++)
+            //{
+            //    DateTime dt = DateTime.Now;
+            //    dt = dt.AddDays(i);
+            //    dt = dt.AddHours(Random.Shared.Next(-10, -1));
+            //    choices.Add($"{dt.ToString()}");
+            //}
 
-            ctx.blackboard.Set(Constants.GatheredActivityIDsVar, choices);
+            List<ActivitySummary> activities = StravaHelper.ListActivities(QueryType.LAST_COUNT, amount: Constants.LAST_ACTIVITIES_NUM).GetAwaiter().GetResult();
+            //foreach (ActivitySummary act_sum in activities)
+            //{
+            //    choices.Add(act_sum.Id.ToString());
+            //}
+
+            //ctx.blackboard.Set(Constants.GatheredActivityIDsVar, choices);
+            ctx.blackboard.Set(Constants.GatheredActivitySummariesVar, activities);
         }
 
         internal static UIMenu SelectQueryType() => UIMenuController.Create(Constants.SelectQueryTypeTitle
@@ -976,14 +1008,16 @@ namespace interactive_cli_menu
                                     , "No Query Type given or no valid Query Type returned.")
                             .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.DATE_RANGE
                                 , Menus.SelectDateRange)
+                            //.If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.DATE_RANGE
+                            //    , Menus.GatherActivitiesByDateRange)
                             .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.LAST_COUNT
                                 , Menus.GatherActivitiesByLastCount, Menus.GatherActivitiesByDateRange)
-                            .Guard(ctx=> ctx.blackboard.HasKey(Constants.GatheredActivityIDsVar)
-                                    && ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar).Count > 0
+                            .Guard(ctx=> ctx.blackboard.HasKey(Constants.GatheredActivitySummariesVar)
+                                    && ctx.blackboard.Get<List<ActivitySummary>>(Constants.GatheredActivitySummariesVar).Count > 0
                                     , "No activities found")
                             .Then(Menus.SelectActivities)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedActivitiesVar)
-                                    && ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count > 0
+                                    && ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar).Count > 0
                                     , "No activity selected")
                             .Then(Menus.PrintActivities)
                             .Build("List Activities");
