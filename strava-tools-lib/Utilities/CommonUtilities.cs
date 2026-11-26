@@ -31,7 +31,7 @@ namespace StravaTools
             distance -= km * 1000;
             distance = (float)Math.Floor(distance);
 
-            return $"{km}.{(distance * 100.0f) / 100.0f}km\t";
+            return $"{km}.{(distance * 100.0f) / 100.0f}km";
         }
 
         public static string GetTotalSecondsInDuration(int total_seconds)
@@ -44,7 +44,7 @@ namespace StravaTools
             total_seconds -= (m * 60);
             s = total_seconds;
 
-            return $"{h}:{m}:{s}";
+            return $"{h.ToString("D2"),-2}:{m.ToString("D2"),-2}:{s.ToString("D2"),-2}";
         }
 
         public static int GetMinOrNonzero(int a, int b)
