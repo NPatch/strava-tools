@@ -159,7 +159,7 @@ namespace interactive_cli_menu
         public Action<UIMenu, UIContext, UIMenu> Update { get; set; } = Empty;
     }
 
-    internal enum StepAction { Continue, Push, Back, Cancel }
+    internal enum StepAction { Continue, Push, Back, Cancel, DoubleBack }
     internal readonly record struct StepResult(StepAction Action, UIMenu? Menu = null);
 
     internal sealed class MenuFlowBuilder
