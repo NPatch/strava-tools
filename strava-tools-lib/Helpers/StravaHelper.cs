@@ -53,6 +53,8 @@ namespace StravaTools.Helpers
         public static readonly string baseUrl = "https://www.strava.com";
         static readonly string baseAPIUrl = "https://www.strava.com/api/v3";
 
+        public const string v1_datetime_pattern = "dd/MM/yyyy hh:mm";
+
         const string strava_tokens_name = "strava_tokens.json";
         const string strava_cookies_name = "strava_cookies.json";
         public static FileInfo tokens_fi = null;
