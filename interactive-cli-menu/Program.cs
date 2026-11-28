@@ -1,11 +1,13 @@
 ﻿using com.strava.v3.api.Activities;
 using Dynastream.Fit;
 using Spectre.Console;
+using Spectre.Console.Rendering;
 using SpectreConsoleExtensions;
 using StravaTools;
 using StravaTools.Helpers;
 using StravaTools.Utilities.Configuration;
 using System.Text;
+using static StravaTools.Helpers.StravaHelper;
 
 namespace interactive_cli_menu
 {
@@ -572,17 +574,113 @@ namespace interactive_cli_menu
 
                 List<FileInfo> selected_activities = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
 
-                AnsiConsole.Status()
-                    .Start(menu.Title!, ctx =>
+                FileInfo back_choice = null!;
+
+
+                SelectionMenu<FileInfo> activity_selection_menu =
+                                    new SelectionMenu<FileInfo>()
+                                    .AddChoices(selected_activities)
+                                    .AddCancelResult(back_choice, addAsChoice: true)
+                                    .CommitChoices()//Serves to cache options for faster finds
+                                    .UseConverter((f) =>
+                                        {
+                                            if (f == back_choice) return "Back";
+                                            else return f.Name;
+                                        })
+                                    .HighlightStyle(Color.Yellow)
+                                    .EnableSearch()
+                                    .InstructionsText(AccessibleListPromptConstants.DumpInstructionsMarkup)
+                                    .WrapAround();
+
+                Style instructions_style = new Style().Foreground(Color.Grey);
+                Style content_style = new Style(foreground: Color.HotPink, background: Color.Default, decoration: null);
+                Text t = new Text(activity_selection_menu.InstructionsText!, instructions_style);
+
+                IRenderable BuildScreen()
+                {
+                    Rows r = new Rows(activity_selection_menu.GetSearchMarkup(), activity_selection_menu);
+
+                    int minimum_name = 0;
+                    foreach(FileInfo f in selected_activities)
                     {
-                        foreach (FileInfo activity in selected_activities)
+                        minimum_name = int.Max(minimum_name, f.Name.Length);
+                    }
+
+                    Layout layout = new Layout();
+                    layout.SplitColumns(
+                        new Layout("Left").Size(minimum_name + 10),
+                        new Layout("Right")
+                        );
+
+                    layout["Left"].Update(new Panel(r).Header("Selected Activities").PadRight(2).Expand());
+                    layout["Right"].Update(new Panel(t).Header("Activity Content").Expand());
+
+                    return layout;
+                }
+                                
+
+                AnsiConsole.Live(BuildScreen()).Start(ctx =>
+                {
+                    ctx.UpdateTarget(BuildScreen());
+                    bool selected_back_choice = false;
+                    bool cancelled = false;
+                    while (!selected_back_choice && !cancelled)
+                    {
+                        var key = Console.ReadKey(intercept: true);
+
+                        switch (key.Key)
                         {
-                            ctx.Status($"Printing activity: {activity.FullName}");
-                            Thread.Sleep(5000);
+                            case ConsoleKey.UpArrow: activity_selection_menu.Move(-1); break;
+                            case ConsoleKey.DownArrow: activity_selection_menu.Move(1); break;
+                            case ConsoleKey.Home: activity_selection_menu.Move(-activity_selection_menu.Index); break;
+                            case ConsoleKey.End: activity_selection_menu.Move(int.MaxValue / 2); break;
+                            case ConsoleKey.Spacebar:
+                            case ConsoleKey.Enter:
+                                {
+                                    if (activity_selection_menu.SearchEnabled
+                                        && key.Key == ConsoleKey.Spacebar
+                                        && !string.IsNullOrEmpty(activity_selection_menu.SearchText))
+                                    {
+                                        break;
+                                    }
+
+                                    if (activity_selection_menu.Selected == back_choice)
+                                    {
+                                        selected_back_choice = true;
+                                        break;
+                                    }
+
+                                    FitMessages messages = FitHelper.Decode(activity_selection_menu.Selected);
+                                    StringBuilder sb = new StringBuilder(1048576, 524288000);
+                                    foreach(FileIdMesg msg in messages.FileIdMesgs)
+                                    {
+                                        FitHelper.PrintFileIdMesg(sb, msg);
+                                    }
+                                    t = new Text(sb.ToString(), content_style);
+                                    sb.Clear();
+                                }break;
+                            case ConsoleKey.Escape:
+                                {
+                                    cancelled = true;
+                                }
+                                break;
+                            default:
+                                if (activity_selection_menu.SearchEnabled)
+                                {
+                                    activity_selection_menu.Search(key);
+                                }
+                                else
+                                {
+                                    continue; // ignore other keys, no redraw
+                                }break;
+
                         }
-                        // Simulate grinding
-                        Thread.Sleep(5000);
-                    });
+
+                        
+
+                        ctx.UpdateTarget(BuildScreen());
+                    }
+                });
                 menu.GoBack();
             });
 
