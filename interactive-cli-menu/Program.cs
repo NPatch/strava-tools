@@ -335,6 +335,9 @@ namespace interactive_cli_menu
         private struct FixEntry
         {
             public string ID;
+            public ActivitySummary Summary;
+            public string ActivityName;
+            public System.DateTime ActivityStarted;
             public FileInfo File;
             public int Steps;
         }
@@ -404,99 +407,169 @@ namespace interactive_cli_menu
             {
                 AnsiConsole.Clear();
 
-                List<string> selected_activity_ids = ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar);
-                List<FileInfo> selected_activities = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
+                List<ActivitySummary> selected_summaries = ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar);
+                List<DownloadedFit> selected_downloaded = ctx.blackboard.Get<List<DownloadedFit>>(Constants.SelectedDownloadedFitFilesVar);
                 Dictionary<string, int> association = ctx.blackboard.Get<Dictionary<string, int>>(Constants.AssociatedIDToIndexVar);
+                List<FileInfo> selected_fit_files = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
+
 
                 List<FixEntry> fix_entries = new List<FixEntry>();
 
                 List<string> errors = new List<string>();
-
-                if ((selected_activity_ids == null
-                            || selected_activity_ids.Count == 0)
+                
+                //LOCAL SCENARIO
+                if ((selected_summaries == null
+                            || selected_summaries.Count == 0)
                         && (association == null
-                            || association.Count == 0))
+                            || association.Count == 0)
+                    && selected_fit_files != null 
+                    && selected_fit_files.Count > 0)
                 {
-                    foreach (FileInfo activity_file in selected_activities)
-                    {
-                        int steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity: {activity_file.Name}");
+                    string[] statuses = [
+                        "[yellow]Pending[/]",
+                        "[blue]In Progress[/]",
+                        "[green]Complete[/]",
+                        "[red]Error[/]"
+                    ];
 
-                        if (steps != 0)
+                    var table = new Table();
+                    table.AddColumn("Name");
+                    table.AddColumn("Start Date");
+                    table.AddColumn("Steps");
+                    table.AddColumn("Status");
+                    table.AddColumn("Error");
+
+                    foreach (FileInfo fit_file in selected_fit_files)
+                    {
+                        AnsiConsole.Clear();
+                        AnsiConsole.Write(table);
+
+                        string name = Path.GetFileNameWithoutExtension(fit_file.Name);
+
+                        int last_underscore_index = name.LastIndexOf('_');
+                        string dt_pattern = "yyyy_MM_dd_hh_mm";
+
+                        ReadOnlySpan<char> dt_str = name.AsSpan();
+
+                        System.DateTime date_start = System.DateTime.ParseExact(s: dt_str.Slice(0, last_underscore_index), format: dt_pattern, provider: null);
+                        string activity_name = dt_str.Slice(last_underscore_index + 1, name.Count() - (last_underscore_index + 1)).ToString();
+
+
+                        int steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity: {fit_file.Name}");
+                        FixEntry entry = new FixEntry()
                         {
-                            fix_entries.Add(new FixEntry()
-                            {
-                                ID = Constants.ActivityUnknownID,
-                                File = activity_file, 
-                                Steps = steps
-                            });
-                        }
-                        else
-                        {
-                            errors.Add($"Activity Filename: {activity_file.Name} Steps: {steps}\nSteps were incorrect");
-                        }
+                            ID = Constants.ActivityUnknownID,
+                            File = fit_file,
+                            Steps = steps,
+                            ActivityName = activity_name,
+                            ActivityStarted = date_start,
+                        };
+
+                        fix_entries.Add(entry);
+
+                        errors.Add($"Activity Filename: {fit_file.Name} Steps: {steps}\nSteps were incorrect");
+                        table.AddRow(activity_name, date_start.ToString("f"), steps.ToString(), statuses[0], "");
                     }
-                }
-                else
-                {
-                    foreach (string activity in selected_activity_ids!)
-                    {
-                        if (!association.ContainsKey(activity))
+
+                    AnsiConsole.Live(table)
+                        .Start(live_ctx =>
                         {
-                            
-                            continue;
-                        }
+                            live_ctx.Refresh();
 
-                        int assoc_index = association[activity];
-                        FileInfo activity_file = selected_activities[assoc_index];
+                            Thread.Sleep(1000);
 
-                        int steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity ID: {activity}({activity_file.Name})");
-
-                        if (steps != 0)
-                        {
-                            fix_entries.Add(new FixEntry()
+                            for (int i = 0; i < fix_entries.Count; i++)
                             {
-                                ID = activity,
-                                File = activity_file,
-                                Steps = steps
-                            });
-                        }
-                        else
-                        {
-                            errors.Add($"Activity ID: {activity} Filename: {activity_file.Name} Steps: {steps}\nSteps were incorrect");
-                        }
-                        Thread.Sleep(2000);
-                    }
-                }
+                                table.UpdateCell(i, 3, statuses[1]);
+                                live_ctx.Refresh();
+                                Thread.Sleep(5000);
 
-                List<string> fixed_activity_ids = new List<string>();
-                AnsiConsole.Clear();
-                AnsiConsole.Status()
-                    .Start(menu.Title!, ctx =>
-                    {
-                        foreach(FixEntry entry in fix_entries)
-                        {
-                            ctx.Status($"Adding steps({entry.Steps}) in {entry.File.Name}");
+                                FileInfo fit_file = fix_entries[i].File;
 
-                            bool @fixed = true;
-                            if (@fixed)
-                            {
-                                if (entry.ID != Constants.ActivityUnknownID)
+                                //FitHelper.FixLocalActivity(fit_file, fix_entries[i].Steps, ctx.work_ctx.CancellationTokenSource);
+
+                                bool has_error = Random.Shared.NextDouble() > 0.5;//ctx.work_ctx.CancellationTokenSource.IsCancellationRequested;
+
+                                if (has_error) //Error
                                 {
-                                    fixed_activity_ids.Add(entry.ID);
+                                    table.UpdateCell(i, 3, statuses[3]);
+                                    table.UpdateCell(i, 4, "Some error happened");
                                 }
-                            }
-                            else
-                            {
-                                errors.Add($"Activity ID: {entry.ID} Filename: {entry.File.Name} Steps: {entry.Steps}\nCouldn't fix the activity file.");
+                                else
+                                {
+                                    table.UpdateCell(i, 3, statuses[2]);
+                                    table.UpdateCell(i, 4, "");
+                                }
+
+                                live_ctx.Refresh();
+                                Thread.Sleep(1000);
                             }
 
-                            Thread.Sleep(3000);
-                        }
-                        // Simulate grinding
-                        Thread.Sleep(5000);
-                    });
+                            live_ctx.Refresh();
 
-                ctx.blackboard.Set(Constants.FixedActivityIDsVar, fixed_activity_ids);
+                            Thread.Sleep(1000);
+                        });
+                }
+                else //REMOTE SCENARIO
+                {
+                    //foreach (string activity in selected_downloaded!)
+                    //{
+                    //    if (!association.ContainsKey(activity))
+                    //    {
+                    //        continue;
+                    //    }
+
+                    //    int assoc_index = association[activity];
+                    //    FileInfo activity_file = selected_summaries[assoc_index];
+
+                    //    int steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity ID: {activity}({activity_file.Name})");
+
+                    //    if (steps != 0)
+                    //    {
+                    //        fix_entries.Add(new FixEntry()
+                    //        {
+                    //            ID = activity,
+                    //            File = activity_file,
+                    //            Steps = steps
+                    //        });
+                    //    }
+                    //    else
+                    //    {
+                    //        errors.Add($"Activity ID: {activity} Filename: {activity_file.Name} Steps: {steps}\nSteps were incorrect");
+                    //    }
+                    //    Thread.Sleep(2000);
+                    //}
+                }
+
+                //List<string> fixed_activity_ids = new List<string>();
+                //AnsiConsole.Clear();
+                //AnsiConsole.Status()
+                //    .Start(menu.Title!, ctx =>
+                //    {
+                //        foreach(FixEntry entry in fix_entries)
+                //        {
+                //            ctx.Status($"Adding steps({entry.Steps}) in {entry.File.Name}");
+
+                //            bool @fixed = true;
+                //            if (@fixed)
+                //            {
+                //                if (entry.ID != Constants.ActivityUnknownID)
+                //                {
+                //                    fixed_activity_ids.Add(entry.ID);
+                //                }
+                //            }
+                //            else
+                //            {
+                //                errors.Add($"Activity ID: {entry.ID} Filename: {entry.File.Name} Steps: {entry.Steps}\nCouldn't fix the activity file.");
+                //            }
+
+                //            Thread.Sleep(3000);
+                //        }
+                //        // Simulate grinding
+                //        Thread.Sleep(5000);
+                //    });
+
+                //ctx.blackboard.Set(Constants.FixedActivityIDsVar, fixed_activity_ids);
                 ctx.blackboard.Set(Constants.ErrorsVar, errors);
 
                 menu.Complete();
@@ -1055,12 +1128,12 @@ namespace interactive_cli_menu
                                 , Menus.SelectDateRange)
                             .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.LAST_COUNT
                                 , Menus.GatherActivitiesByLastCount, Menus.GatherActivitiesByDateRange)
-                            .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredActivityIDsVar)
-                                    && ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar).Count > 0
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredActivitySummariesVar)
+                                    && ctx.blackboard.Get<List<ActivitySummary>>(Constants.GatheredActivitySummariesVar).Count > 0
                                     , "No activities found")
                             .Then(Menus.SelectActivities)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedActivitiesVar)
-                                    && ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count > 0
+                                    && ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar).Count > 0
                                     , "No activity selected")
                             .Then(Menus.DownloadActivities)
                             .Guard(ctx => (ctx.blackboard.HasKey(Constants.SelectedFitFilesVar)
