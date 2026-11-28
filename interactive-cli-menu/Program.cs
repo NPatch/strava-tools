@@ -21,6 +21,7 @@ namespace interactive_cli_menu
         internal const string SelectedDirectoryRootVar = "SelectedDirectoryRoot";
         internal const string GatheredFitFilesVar = "GatheredFitFiles";
         internal const string SelectedFitFilesVar = "SelectedFitFiles";
+        internal const string SelectedDownloadedFitFilesVar = "SelectedDownloadedFitFilesVar"; 
         internal const string SelectedActivitiesVar = "SelectedActivities";
         //internal const string GatheredActivityIDsVar = "GatheredActivityIDs";
         internal const string GatheredActivitySummariesVar = "GatheredActivitySummaries";
