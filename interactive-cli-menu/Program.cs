@@ -721,7 +721,7 @@ namespace interactive_cli_menu
                 // Add rows
                 foreach(ActivitySummary summary in selected_activities)
                 {
-                    string start_date = System.DateTime.ParseExact(s: summary.StartDateLocal, format: pattern, provider: null).ToString("f");
+                    string start_date = System.DateTime.ParseExact(s: summary.StartDateLocal, format: StravaHelper.v1_datetime_pattern, provider: null).ToString("f");
                     string distance = CommonUtilities.GetDistanceInKm(summary.Distance);
                     string elapsed_time = CommonUtilities.GetTotalSecondsInDuration(summary.ElapsedTime);
                     table = table.AddRow(summary.Id.ToString(), summary.Name, start_date, distance, elapsed_time);
@@ -729,8 +729,13 @@ namespace interactive_cli_menu
 
                 AnsiConsole.Write(table);
 
-                Thread.Sleep(10000);
-                menu.GoBack();
+                var back_prompt = new SelectionPrompt<string>()
+                                .AddChoices("Back");
+
+                if (AnsiConsole.Prompt(back_prompt) == "Back")
+                {
+                    menu.GoBack();
+                }
             });
 
         internal static UIMenu SelectActivities() => UIMenuController.Create(title: Constants.SelectActivitiesTitle
