@@ -543,29 +543,84 @@ namespace interactive_cli_menu
             {
                 AnsiConsole.Clear();
 
-                List<string> selected_activities = ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar);
-                List<FileInfo> downloaded_activities = new List<FileInfo>();
+                string[] statuses = [
+                        "[yellow]Pending[/]",
+                        "[blue]In Progress[/]",
+                        "[green]Complete[/]",
+                        "[red]Error[/]"
+                    ];
+
+                List<ActivitySummary> selected_activities = new List<ActivitySummary>(ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar));
+                List<DownloadedFit> downloaded_activities = new List<DownloadedFit>();
                 Dictionary<string, int> associated_activity_files = new Dictionary<string, int>();
-                AnsiConsole.Status()
-                    .Start(menu.Title!, ctx =>
+
+                var table = new Table();
+                table.AddColumn("ID");
+                table.AddColumn("Name");
+                table.AddColumn("Start Date");
+                table.AddColumn("Status");
+                table.AddColumn("Error");
+
+                foreach(ActivitySummary summary in selected_activities)
+                {
+                    table.AddRow(summary.Id.ToString(), summary.Name, summary.StartDateLocal, statuses[0], "");
+                }
+
+                AnsiConsole.Live(table)
+                    .Start(live_ctx =>
                     {
-                        foreach (string activity in selected_activities)
+                        live_ctx.Refresh();
+
+                        Thread.Sleep(1000);
+
+                        for(int i=0;i<selected_activities.Count;i++)
                         {
-                            ctx.Status($"Downloading activity: {activity}");
-                            bool downloaded = true;
-                            if (downloaded)
-                            {
-                                int added_index = downloaded_activities.Count;
-                                downloaded_activities.Add(new FileInfo(activity));
-                                associated_activity_files[activity] = added_index;
-                            }
+                            table.UpdateCell(i, 3, statuses[1]);
+                            live_ctx.Refresh();
                             Thread.Sleep(5000);
+
+
+                            System.DateTime start_date = System.DateTime.ParseExact(s: selected_activities[i].StartDateLocal, format: StravaHelper.v1_datetime_pattern, provider: null);
+                            string filename = GetFilenameFromHtmlInput(selected_activities[i].Name, start_date);
+                            FileInfo Backup = new FileInfo(Path.Combine(original_backup_dir.FullName, filename));
+                            if (!Backup.Exists)
+                            {
+                                DownloadedFit f = DownloadOriginalFit(selected_activities[i].Id).GetAwaiter().GetResult();
+                                if (!f.Backup.Exists && !f.Main.Exists) //Error
+                                {
+                                    table.UpdateCell(i, 3, statuses[3]);
+                                    table.UpdateCell(i, 4, "Some error happened");
+                                }
+                                else
+                                {
+                                    table.UpdateCell(i, 3, statuses[2]);
+                                    table.UpdateCell(i, 4, "");
+                                }
+                                downloaded_activities.Add(f);
+                                associated_activity_files.Add(f.Backup.Name, i);
+                            }
+                            else
+                            {
+                                DownloadedFit f = new DownloadedFit()
+                                {
+                                    Backup = Backup,
+                                    Main = new FileInfo(Path.Combine(ctx.work_ctx.modified_backup_dir.FullName, Backup.Name))
+                                };
+                                table.UpdateCell(i, 3, statuses[2]);
+                                table.UpdateCell(i, 4, "");
+                                downloaded_activities.Add(f);
+                                associated_activity_files.Add(f.Backup.Name, i);
+                            }
+                            live_ctx.Refresh();
+                            Thread.Sleep(1000);
                         }
-                        // Simulate grinding
-                        Thread.Sleep(5000);
+
+                        live_ctx.Refresh();
+
+                        Thread.Sleep(1000);
                     });
 
-                ctx.blackboard.Set(Constants.SelectedFitFilesVar, downloaded_activities);
+                ctx.blackboard.Set(Constants.SelectedDownloadedFitFilesVar, downloaded_activities);
                 ctx.blackboard.Set(Constants.AssociatedIDToIndexVar, associated_activity_files);
 
                 menu.Complete();
@@ -1070,16 +1125,15 @@ namespace interactive_cli_menu
                                 , Menus.SelectDateRange)
                             .If(ctx => ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) == QueryType.LAST_COUNT
                                 , Menus.GatherActivitiesByLastCount, Menus.GatherActivitiesByDateRange)
-                            .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredActivityIDsVar)
-                                    && ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar).Count > 0
+                            .Guard(ctx => ctx.blackboard.HasKey(Constants.GatheredActivitySummariesVar)
+                                    && ctx.blackboard.Get<List<ActivitySummary>>(Constants.GatheredActivitySummariesVar).Count > 0
                                     , "No activities found")
                             .Then(Menus.SelectActivities)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedActivitiesVar)
-                                    && ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count > 0
+                                    && ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar).Count > 0
                                     , "No activity selected")
                             .Then(Menus.DownloadActivities)
-                            .Guard(ctx => ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count == ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar).Count
-                                    , "Some activities were not downloaded. Check the outputs") //Asserting we downloaded everything
+                            .Guard(ctx => ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar).Count == ctx.blackboard.Get<List<DownloadedFit>>(Constants.SelectedDownloadedFitFilesVar).Count
                                     , "Some activities were not downloaded. Check the outputs", double_back:  true) //Asserting we downloaded everything. If it fails, we double back to SelecActivities, not Download.
                             .Build("Download Menu");
 
