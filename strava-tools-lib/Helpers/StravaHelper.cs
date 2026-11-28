@@ -1231,13 +1231,15 @@ namespace StravaTools.Helpers
                 sharedClient.Dispose();
             }
 
+            DownloadedFit files = new DownloadedFit();
+            files.Backup = new FileInfo(Path.Combine(original_backup_dir.FullName, filename));
+            files.Main = new FileInfo(Path.Combine(modified_backup_dir.FullName, filename));
+
             if (bytes != null
                 && bytes.Length > 0)
             {
-                DownloadedFit files = new DownloadedFit();
 
                 {//Backup
-                    files.Backup = new FileInfo(Path.Combine(original_backup_dir.FullName, filename));
                     await File.WriteAllBytesAsync(files.Backup.FullName, bytes, token);
                     files.Backup.CreationTime = time_created;
                     files.Backup.LastWriteTime = time_created;
@@ -1245,20 +1247,13 @@ namespace StravaTools.Helpers
                 }
 
                 {//Actual
-                    files.Main = new FileInfo(Path.Combine(modified_backup_dir.FullName, filename));
                     await File.WriteAllBytesAsync(files.Main.FullName, bytes, token);
                     files.Main.CreationTime = time_created;
                     files.Main.Refresh();
                 }
-
-                return files;
             }
 
-            return new DownloadedFit()
-            {
-                Backup = null,
-                Main = null
-            };
+            return files;
         }
 
         public static async Task DeleteActivityInBrowser(Activity activity, CancellationToken token = default)
