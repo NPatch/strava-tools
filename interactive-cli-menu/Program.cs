@@ -232,7 +232,7 @@ namespace interactive_cli_menu
         }
 
         // Precondition failed: show the message and go back to the previous menu
-        public MenuFlowBuilder Guard(Func<UIContext, bool> ok, string message)
+        public MenuFlowBuilder Guard(Func<UIContext, bool> ok, string message, bool double_back = false)
         {
             _steps.Add((ctx, title) =>
             {
@@ -243,7 +243,7 @@ namespace interactive_cli_menu
                         // Simulate grinding
                         Thread.Sleep(5000);
                     });
-                return new(StepAction.Back);
+                return new( (double_back) ? StepAction.DoubleBack : StepAction.Back);
             });
             return this;
         }
@@ -262,11 +262,14 @@ namespace interactive_cli_menu
             }
 
             // Re-show the most recent menu step, or leave the flow if there is none
-            void StepBack(UIContext ctx)
+            void StepBack(UIContext ctx, int steps = 1)
             {
                 if (history.Count == 0) { Leave(ctx, MenuResult.Back); return; }
-                next = history[^1];
-                history.RemoveAt(history.Count - 1);   // Advance re-adds it when it pushes
+                next = history[^steps];
+                for (int i = 1; i < steps+1; i++)
+                {
+                    history.RemoveAt(history.Count - i);   // Advance re-adds it when it pushes
+                }
                 Advance(ctx);
             }
 
@@ -281,6 +284,7 @@ namespace interactive_cli_menu
                     {
                         case StepAction.Continue: continue;
                         case StepAction.Back: StepBack(ctx); return;
+                        case StepAction.DoubleBack: StepBack(ctx, 2); return;
                         case StepAction.Cancel: Leave(ctx, MenuResult.Cancel); return;
                         case StepAction.Push:
                             history.Add(at);
@@ -1076,6 +1080,7 @@ namespace interactive_cli_menu
                             .Then(Menus.DownloadActivities)
                             .Guard(ctx => ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar).Count == ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar).Count
                                     , "Some activities were not downloaded. Check the outputs") //Asserting we downloaded everything
+                                    , "Some activities were not downloaded. Check the outputs", double_back:  true) //Asserting we downloaded everything. If it fails, we double back to SelecActivities, not Download.
                             .Build("Download Menu");
 
                         ctx.TransitionTo(download_menu_flow);
