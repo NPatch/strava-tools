@@ -1,23 +1,11 @@
 ﻿using com.strava.v3.api.Activities;
-using com.strava.v3.api.Utilities;
-using Flurl;
-using Newtonsoft.Json;
-using PuppeteerSharp;
-using Serilog;
+using Dynastream.Fit;
 using Spectre.Console;
 using SpectreConsoleExtensions;
 using StravaTools;
 using StravaTools.Helpers;
-using StravaTools.Utilities.Browser;
 using StravaTools.Utilities.Configuration;
-using System.Buffers.Text;
-using System.CommandLine.Parsing;
-using System.Diagnostics;
-using System.Net;
-using System.Net.Http.Json;
-using System.Runtime.InteropServices;
 using System.Text;
-using System.Xml.Linq;
 
 namespace interactive_cli_menu
 {
@@ -544,13 +532,6 @@ namespace interactive_cli_menu
             }
         }
 
-        private static DirectoryInfo GetLocalSubDir(string folder)
-        {
-            string user_dir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string backups_dir = Path.Combine(user_dir, @"AppData\Local\strava-tools\Backups");
-            return new DirectoryInfo(Path.Combine(backups_dir, folder));
-        }
-
         internal static UIMenu DownloadActivities() => UIMenuController.Create(title: "Download Activities"
             , show: (menu, ctx) =>
             {
@@ -621,6 +602,7 @@ namespace interactive_cli_menu
                 selection.AddChoice(null!);
                 selection.AddCancelResult((FileInfo)null!);
 
+
                 selection.UseConverter(x => (x != null) ? x.FullName : "Back");
 
                 List<FileInfo> choices = AnsiConsole.Prompt(selection);
@@ -687,7 +669,7 @@ namespace interactive_cli_menu
                             //
                             string path = AnsiConsole.Ask<string>("Please provide the custom fullpath:", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
                             path = path.Trim('\"');
-                            FileAttributes attributes = File.GetAttributes(path);
+                            FileAttributes attributes = System.IO.File.GetAttributes(path);
                             if (attributes.HasFlag(FileAttributes.Directory))
                             { 
                                 selected_directory = new DirectoryInfo(path);
@@ -724,8 +706,6 @@ namespace interactive_cli_menu
                 AnsiConsole.WriteLine(menu.Title!);
 
                 List<ActivitySummary> selected_activities = new List<ActivitySummary>(ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar));
-
-                string pattern = "dd/MM/yyyy hh:mm";
 
                 var table = new Table();
 
@@ -766,7 +746,6 @@ namespace interactive_cli_menu
                 //List<string> activity_ids = new List<string>(ctx.blackboard.Get<List<string>>(Constants.GatheredActivityIDsVar));
                 List<ActivitySummary> activities = new List<ActivitySummary>(ctx.blackboard.Get<List<ActivitySummary>>(Constants.GatheredActivitySummariesVar));
                 activities.Add(back_choice);
-                AnsiConsole.Clear();
                 MultiSelectionPrompt<ActivitySummary> activity_menu_selection
                     = new MultiSelectionPrompt<ActivitySummary>()
                                 .Title($"{menu.Title}\n  [[ ]] {"Activity ID",-16}\t{"Activity Name",-20}\t{"TimeCreated(Local)",-20}\t{"Distance",-16}{"Duration",-10}")
@@ -799,11 +778,11 @@ namespace interactive_cli_menu
             {
                 AnsiConsole.Clear();
                 AnsiConsole.MarkupLine(menu.Title!);
-                CalendarRangePrompt calendar_prompt = new CalendarRangePrompt(DateTime.Now);
+                CalendarRangePrompt calendar_prompt = new CalendarRangePrompt(System.DateTime.Now);
                 calendar_prompt.AddCancelResult(DateRange.Empty);
                 DateRange date_range = AnsiConsole.Prompt(calendar_prompt);
-                if (date_range.Start != DateTime.MinValue
-                    && date_range.End != DateTime.MinValue)
+                if (date_range.Start != System.DateTime.MinValue
+                    && date_range.End != System.DateTime.MinValue)
                 {
                     ctx.blackboard.Set(Constants.DateRangeVar, date_range);
                     menu.Complete();
@@ -1129,7 +1108,7 @@ namespace interactive_cli_menu
 
     public class WorkContext
     {
-        public DateTime timeCreated { get; set; } = DateTime.MinValue;
+        public System.DateTime timeCreated { get; set; } = System.DateTime.MinValue;
 
         public bool HelpOrVersion { get; set; }
 
@@ -1151,7 +1130,7 @@ namespace interactive_cli_menu
     {
         static void Main(string[] args)
         {
-            var today = DateTime.Now;
+            var today = System.DateTime.Now;
             WorkContext ctx = new WorkContext();
 
             ctx.localappdata_dir = ConfigurationUtilities.GetOrCreateLocalAppDataFolder("strava-tools");
