@@ -106,6 +106,44 @@ namespace StravaTools.Helpers
             Log.Information("");
         }
 
+        public static void PrintFileIdMesg(StringBuilder builder, FileIdMesg mesg)
+        {
+            builder.AppendLine("File ID:");
+
+            if (mesg.GetType() != null)
+            {
+                builder.AppendLine($"   Type: {mesg.GetType().Value.ToString()}");
+            }
+
+            if (mesg.GetManufacturer() != null)
+            {
+                builder.AppendLine($"   Manufacturer: {mesg.GetManufacturer().ToString()}");
+            }
+
+            if (mesg.GetProduct() != null)
+            {
+                builder.AppendLine($"   Product: {mesg.GetProduct().ToString()}");
+            }
+
+            if (mesg.GetSerialNumber() != null)
+            {
+                builder.AppendLine($"   Serial Number: {mesg.GetSerialNumber().ToString()}");
+            }
+
+            if (mesg.GetTimeCreated() != null)
+            {
+                SysDateTime dt = mesg.GetTimeCreated().GetDateTime();
+                builder.AppendLine($"   Time Created: {dt.ToString()}");
+            }
+
+            if (mesg.GetNumber() != null)
+            {
+                builder.AppendLine($"   Number: {mesg.GetNumber().ToString()}");
+            }
+
+            builder.AppendLine("");
+        }
+
         public static void PrintActivityMesg(ActivityMesg mesg, SysDateTime time_created)
         {
             Log.Information("Activity:");
