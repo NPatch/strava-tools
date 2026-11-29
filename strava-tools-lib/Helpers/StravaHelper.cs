@@ -1034,6 +1034,7 @@ namespace StravaTools.Helpers
 
         public struct ActivityInfo
         {
+            public string ActivityID { get; set; }
             public string ActivityName {get;set;}
             public DateTime ActivityStart { get; set; }
         }
@@ -1108,6 +1109,7 @@ namespace StravaTools.Helpers
 
             return new ActivityInfo()
             {
+                ActivityID = activity_id.ToString(),
                 ActivityName = activity_name,
                 ActivityStart = activity_date
             };
@@ -1115,26 +1117,44 @@ namespace StravaTools.Helpers
 
         public static async Task<DownloadedFit> DownloadOriginalFit(long activity_id, CancellationToken token = default)
         {
-            //filename
-            //id
-            //startdate
-
             //< time >
             //8:29 PM on Saturday, July 11, 2026
             //</ time >
             //< span class='location'>Heraklion Municipal Unit, Region of Crete</span>
             //<h1 class='text-title1 marginless activity-name'>Evening Walk</h1>
 
-
             ActivityInfo acinfo = await GetActivityInBrowser2(activity_id, token);
-
             string filename = GetFilenameFromHtmlInput(acinfo.ActivityName, acinfo.ActivityStart);
+
+            DownloadedFit files = new DownloadedFit();
+            files.Backup = new FileInfo(Path.Combine(original_backup_dir.FullName, filename));
+            files.Main = new FileInfo(Path.Combine(modified_backup_dir.FullName, filename));
+
+            try
+            {
+                await DownloadOriginalFit(acinfo, files, token);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+
+            }
+            return files;
+        }
+
+        public static async Task DownloadOriginalFit(ActivityInfo acinfo, DownloadedFit files, CancellationToken token = default)
+        {
+            //< time >
+            //8:29 PM on Saturday, July 11, 2026
+            //</ time >
+            //< span class='location'>Heraklion Municipal Unit, Region of Crete</span>
+            //<h1 class='text-title1 marginless activity-name'>Evening Walk</h1>
 
             DateTime time_created = acinfo.ActivityStart;
 
             byte[] bytes = null;
             Url download_original_uri = ConstructRelativeUri(
-                    $"activities/{activity_id}/export_original"
+                    $"activities/{acinfo.ActivityID}/export_original"
                 );
 
             CookieParam[] cookie_params = strava_cookies;
@@ -1233,10 +1253,6 @@ namespace StravaTools.Helpers
                 sharedClient.Dispose();
             }
 
-            DownloadedFit files = new DownloadedFit();
-            files.Backup = new FileInfo(Path.Combine(original_backup_dir.FullName, filename));
-            files.Main = new FileInfo(Path.Combine(modified_backup_dir.FullName, filename));
-
             if (bytes != null
                 && bytes.Length > 0)
             {
@@ -1254,8 +1270,6 @@ namespace StravaTools.Helpers
                     files.Main.Refresh();
                 }
             }
-
-            return files;
         }
 
         public static async Task DeleteActivityInBrowser(Activity activity, CancellationToken token = default)

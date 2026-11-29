@@ -644,7 +644,6 @@ namespace interactive_cli_menu
                     .Start(live_ctx =>
                     {
                         live_ctx.Refresh();
-
                         Thread.Sleep(1000);
 
                         for(int i=0;i<selected_activities.Count;i++)
@@ -653,14 +652,22 @@ namespace interactive_cli_menu
                             live_ctx.Refresh();
                             Thread.Sleep(5000);
 
-
                             System.DateTime start_date = System.DateTime.ParseExact(s: selected_activities[i].StartDateLocal, format: StravaHelper.v1_datetime_pattern, provider: null);
-                            string filename = GetFilenameFromHtmlInput(selected_activities[i].Name, start_date);
-                            FileInfo Backup = new FileInfo(Path.Combine(original_backup_dir.FullName, filename));
-                            if (!Backup.Exists)
+                            
+                            ActivityInfo acinfo = new()
                             {
-                                DownloadedFit f = DownloadOriginalFit(selected_activities[i].Id).GetAwaiter().GetResult();
-                                if (!f.Backup.Exists && !f.Main.Exists) //Error
+                                ActivityID = selected_activities[0].Id.ToString(),
+                                ActivityName = selected_activities[0].Name,
+                                ActivityStart = start_date
+                            };
+
+                            string filename = GetFilenameFromHtmlInput(selected_activities[i].Name, start_date);
+                            FileInfo Backup = new FileInfo(Path.Combine(ctx.work_ctx.original_backup_dir.FullName, filename));
+                            DownloadedFit files = StravaHelper.GetDownloadedFitPair(Backup);
+                            if (!files.Backup.Exists)
+                            {
+                                DownloadOriginalFit(acinfo, files).GetAwaiter().GetResult();
+                                if (!files.Backup.Exists && !files.Main.Exists) //Error
                                 {
                                     table.UpdateCell(i, 3, statuses[3]);
                                     table.UpdateCell(i, 4, "Some error happened");
@@ -670,27 +677,19 @@ namespace interactive_cli_menu
                                     table.UpdateCell(i, 3, statuses[2]);
                                     table.UpdateCell(i, 4, "");
                                 }
-                                downloaded_activities.Add(f);
-                                associated_activity_files.Add(f.Backup.Name, i);
                             }
                             else
                             {
-                                DownloadedFit f = new DownloadedFit()
-                                {
-                                    Backup = Backup,
-                                    Main = new FileInfo(Path.Combine(ctx.work_ctx.modified_backup_dir.FullName, Backup.Name))
-                                };
                                 table.UpdateCell(i, 3, statuses[2]);
                                 table.UpdateCell(i, 4, "");
-                                downloaded_activities.Add(f);
-                                associated_activity_files.Add(f.Backup.Name, i);
                             }
+                            downloaded_activities.Add(files);
+                            associated_activity_files.Add(files.Backup.Name, i);
                             live_ctx.Refresh();
                             Thread.Sleep(1000);
                         }
 
                         live_ctx.Refresh();
-
                         Thread.Sleep(1000);
                     });
 
