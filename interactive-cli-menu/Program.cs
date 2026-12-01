@@ -370,31 +370,35 @@ namespace interactive_cli_menu
             {
                 AnsiConsole.Clear();
 
-                List<string> selected_activity_ids = ctx.blackboard.Get<List<string>>(Constants.SelectedActivitiesVar);
-                List<FileInfo> selected_activities = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
-                Dictionary<string, int> association = ctx.blackboard.Get<Dictionary<string, int>>(Constants.AssociatedIDToIndexVar);
-                List<string> fixed_activity_ids = ctx.blackboard.Get<List<string>>(Constants.FixedActivityIDsVar);
+                List<FixEntry> fix_entries = ctx.blackboard.Get<List<FixEntry>>(Constants.FixedActivityIDsVar);
                 List<string> errors = ctx.blackboard.Get<List<string>>(Constants.ErrorsVar);
 
                 AnsiConsole.Status()
-                    .Start(menu.Title!, ctx =>
+                    .StartAsync(menu.Title!, async ctx =>
                     {
-                        foreach (string activity in fixed_activity_ids!)
+                        foreach (FixEntry activity in fix_entries!)
                         {
-                            if (!association.ContainsKey(activity))
+                            if (!activity.Fixed) continue;
+
+                            string activity_id = activity.ID;
+                            FileInfo activity_file = activity.File;
+
+                            ctx.Status($"Deleting existing Activity for Activity ID: {activity}");
+                            await StravaHelper.DeleteActivityInBrowser(activity_id);
+                            bool deleted = true;
+                            if (!deleted)
                             {
-                                //error
+                                errors.Add($"Could not delete Activity ID: {activity}.");
                                 continue;
                             }
 
-                            int assoc_index = association[activity];
-                            FileInfo activity_file = selected_activities[assoc_index];
-
                             ctx.Status($"Uploading fixed activity file({activity_file.Name}) for Activity ID: {activity}");
+                            await StravaHelper.UploadActivityInBrowser(activity_file);
                             bool uploaded = true;
                             if (!uploaded)
                             {
                                 errors.Add($"Activity ID: {activity} Filename: {activity_file.Name}\nCould not upload!");
+                                continue;
                             }
                             Thread.Sleep(2000);
                         }
