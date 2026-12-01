@@ -113,13 +113,37 @@ namespace StravaTools.Helpers
             }
         }
 
+        
+
         public static DownloadedFit GetDownloadedFitPair(FileInfo original)
         {
-            return new DownloadedFit()
+            if(original.Directory.FullName == original_backup_dir.FullName)
             {
-                Backup = original,
-                Main = new FileInfo(Path.Combine(modified_backup_dir.FullName, original.Name))
-            };
+                //Original
+                return new DownloadedFit()
+                {
+                    Backup = original,
+                    Main = new FileInfo(Path.Combine(modified_backup_dir.FullName, original.Name))
+                };
+            }
+            else if(original.Directory.FullName == modified_backup_dir.FullName)
+            {
+                //Modified
+                return new DownloadedFit()
+                {
+                    Backup = new FileInfo(Path.Combine(original_backup_dir.FullName, original.Name)),
+                    Main = original
+                };
+            }
+            else //Custom
+            {
+                //Main is beside the original here, since it's in a custom path.
+                return new DownloadedFit()
+                {
+                    Backup = original,
+                    Main = new FileInfo(Path.Combine(original.DirectoryName, $"{Path.GetFileNameWithoutExtension(original.Name)}_fixed{original.Extension}"))
+                };
+            }
         }
 
         public static async Task<bool> Authenticate(CancellationTokenSource cancellation_source)
