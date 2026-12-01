@@ -1296,10 +1296,10 @@ namespace StravaTools.Helpers
             }
         }
 
-        public static async Task DeleteActivityInBrowser(Activity activity, CancellationToken token = default)
+        public static async Task DeleteActivityInBrowser(string activity_id, CancellationToken token = default)
         {
             Url delete_uri = ConstructStravaUri(
-                    $"activities/{activity.Id}"
+                    $"activities/{activity_id}"
                 );
 
             CookieParam[] cookie_params = strava_cookies;
@@ -1403,7 +1403,7 @@ namespace StravaTools.Helpers
                 {
                     HttpRequestMessage delete_request = new HttpRequestMessage()
                     {
-                        RequestUri = new Uri($"activities/{activity.Id}", UriKind.Relative),
+                        RequestUri = new Uri($"activities/{activity_id}", UriKind.Relative),
                         Method = HttpMethod.Post,
                     };
 
