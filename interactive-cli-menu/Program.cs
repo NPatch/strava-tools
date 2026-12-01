@@ -873,13 +873,27 @@ namespace interactive_cli_menu
             {
                 AnsiConsole.Clear();
 
-                DirectoryScope choice = AnsiConsole.Prompt(
-                            new SelectionPrompt<DirectoryScope>()
-                                .Title(menu.Title)
-                                .AddCancelResult(DirectoryScope.Unknown)
-                                .AddChoices(DirectoryScope.Original, DirectoryScope.Modified, DirectoryScope.Custom, DirectoryScope.Unknown)
-                                .UseConverter((scope)=> (scope == DirectoryScope.Unknown) ? "Back" : scope.ToString())
-                                .DefaultValue(DirectoryScope.Original));
+                string selected_command = ctx.blackboard.Get<string>(Constants.SelectedCommandVar);
+
+                DirectoryScope[] choices = null!;
+                if(!string.IsNullOrEmpty(selected_command) 
+                && selected_command == "Dump")
+                {
+                    choices = [ DirectoryScope.Original, DirectoryScope.Modified, DirectoryScope.Custom, DirectoryScope.Unknown ];
+                }
+                else if(!string.IsNullOrEmpty(selected_command)
+                && selected_command == "Fix")
+                {
+                    choices = [DirectoryScope.Original, DirectoryScope.Custom, DirectoryScope.Unknown];
+                }
+
+                    DirectoryScope choice = AnsiConsole.Prompt(
+                                new SelectionPrompt<DirectoryScope>()
+                                    .Title(menu.Title)
+                                    .AddCancelResult(DirectoryScope.Unknown)
+                                    .AddChoices(choices)
+                                    .UseConverter((scope) => (scope == DirectoryScope.Unknown) ? "Back" : scope.ToString())
+                                    .DefaultValue(DirectoryScope.Original));
 
                 DirectoryInfo selected_directory = null!;
                 switch (choice)
