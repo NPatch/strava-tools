@@ -782,14 +782,21 @@ namespace interactive_cli_menu
                                         break;
                                     }
 
-                                    FitMessages messages = FitHelper.Decode(activity_selection_menu.Selected);
-                                    StringBuilder sb = new StringBuilder(1048576, 524288000);
-                                    foreach(FileIdMesg msg in messages.FileIdMesgs)
+                                    if (activity_selection_menu.Selected.Exists)
                                     {
-                                        FitHelper.PrintFileIdMesg(sb, msg);
+                                        FitMessages messages = FitHelper.Decode(activity_selection_menu.Selected);
+                                        StringBuilder sb = new StringBuilder(1048576, 524288000);
+                                        foreach (FileIdMesg msg in messages.FileIdMesgs)
+                                        {
+                                            FitHelper.PrintFileIdMesg(sb, msg);
+                                        }
+                                        t = new Text(sb.ToString(), content_style);
+                                        sb.Clear();
                                     }
-                                    t = new Text(sb.ToString(), content_style);
-                                    sb.Clear();
+                                    else
+                                    {
+                                        t = new Text("Selected activity file does not exist.", content_style);
+                                    }
                                 }break;
                             case ConsoleKey.Escape:
                                 {
