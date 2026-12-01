@@ -1859,6 +1859,47 @@ namespace StravaTools.Helpers
             }
         }
 
+        public static async Task UploadActivityInBrowser(FileInfo file, CancellationToken token = default)
+        {
+            Log.Information($"Uploading activity file");
+            int tries = 5;
+            while (tries-- > 0)
+            {
+                try
+                {
+                    //UploadStatus status = await client.Uploads.UploadActivityAsync(file.FullName, DataFormat.Fit, com.strava.v3.api.Activities.ActivityType.Walk);
+                    //while (status.CurrentStatus == CurrentUploadStatus.Processing)
+                    //{
+                    //    Log.Information("Awaiting processing from Strava server");
+                    //    await Task.Delay(5000);
+                    //    status = await client.Uploads.CheckUploadStatusAsync(status.Id.ToString());
+                    //}
+                    //if (status.CurrentStatus == CurrentUploadStatus.Ready)
+                    //{
+                    //    Log.Information($"Upload is finished and ready.");
+                    //    break;
+                    //}
+                    //else if (status.CurrentStatus == CurrentUploadStatus.Error)
+                    //{
+                    //    Log.Error($"Upload had an error: {status.Error}");
+                    //    if (!status.Error.Contains("duplicate"))
+                    //    {
+                    //        //Problem with file most likely
+                    //        break;
+                    //    }
+                    //}
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    Log.Error($"Exception#UploadActivity: " + e.Message);
+                }
+            }
+        }
+
         public static async Task DownloadActivityRange(StravaClient client, DateTime start, DateTime end, CancellationToken token = default)
         {
             StringBuilder sb = new StringBuilder();
