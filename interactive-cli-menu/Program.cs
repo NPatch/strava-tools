@@ -860,14 +860,6 @@ namespace interactive_cli_menu
             ctx.blackboard.Set(Constants.GatheredFitFilesVar, fit_files);
         }
 
-        private enum DirectoryScope
-        {
-            Original,
-            Modified,
-            Custom,
-            Unknown
-        }
-
         internal static UIMenu SelectDirectoryRoot() => UIMenuController.Create(title: Constants.SelectedDirectoryRootTitle
             , show: (menu, ctx) =>
             {
