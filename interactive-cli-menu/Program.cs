@@ -1155,7 +1155,7 @@ namespace interactive_cli_menu
                                     , "No activity selected")
                             .Then(Menus.DownloadActivities)
                             .Guard(ctx => (ctx.blackboard.HasKey(Constants.SelectedFitFilesVar)
-                                            && ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar).Count > 0)
+                                            && ctx.blackboard.Get<List<DownloadedFit>>(Constants.SelectedFitFilesVar).Count > 0)
                                     && (ctx.blackboard.HasKey(Constants.AssociatedIDToIndexVar)
                                             && ctx.blackboard.Get<Dictionary<string, int>>(Constants.AssociatedIDToIndexVar).Count > 0)
                                     , "No activity downloaded")
