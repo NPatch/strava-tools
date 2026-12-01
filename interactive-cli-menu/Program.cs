@@ -624,9 +624,11 @@ namespace interactive_cli_menu
                         "[red]Error[/]"
                     ];
 
+                string command = ctx.blackboard.Get<string>(Constants.SelectedCommandVar);
+                bool has_next_step = (!string.IsNullOrEmpty(command) && command == "Fix");
                 List<ActivitySummary> selected_activities = new List<ActivitySummary>(ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar));
+
                 List<DownloadedFit> downloaded_activities = new List<DownloadedFit>();
-                Dictionary<string, int> associated_activity_files = new Dictionary<string, int>();
 
                 var table = new Table();
                 table.AddColumn("ID");
@@ -683,8 +685,10 @@ namespace interactive_cli_menu
                                 table.UpdateCell(i, 3, statuses[2]);
                                 table.UpdateCell(i, 4, "");
                             }
-                            downloaded_activities.Add(files);
-                            associated_activity_files.Add(files.Backup.Name, i);
+                            if (has_next_step) 
+                            {
+                                downloaded_activities.Add(files);
+                            }
                             live_ctx.Refresh();
                             Thread.Sleep(1000);
                         }
@@ -693,9 +697,10 @@ namespace interactive_cli_menu
                         Thread.Sleep(1000);
                     });
 
-                ctx.blackboard.Set(Constants.SelectedDownloadedFitFilesVar, downloaded_activities);
-                ctx.blackboard.Set(Constants.AssociatedIDToIndexVar, associated_activity_files);
-
+                if (has_next_step)
+                {
+                    ctx.blackboard.Set(Constants.SelectedDownloadedFitFilesVar, downloaded_activities);
+                }
                 menu.Complete();
             });
 
