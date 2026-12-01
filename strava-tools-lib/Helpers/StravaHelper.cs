@@ -1469,7 +1469,7 @@ namespace StravaTools.Helpers
                 {
                     Log.Debug($"Found activity #{activity_id}");
                     Log.Information($"Deleting activity #{activity_id}");
-                    await DeleteActivityInBrowser(existing_activity, token);
+                    await DeleteActivityInBrowser(existing_activity.Id.ToString(), token);
                     await Task.Delay(2000);
                     Log.Information($"Verifying activity #{activity_id} was deleted");
                     int tries = 5;
