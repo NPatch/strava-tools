@@ -411,6 +411,7 @@ namespace interactive_cli_menu
                 List<DownloadedFit> selected_downloaded = ctx.blackboard.Get<List<DownloadedFit>>(Constants.SelectedDownloadedFitFilesVar);
                 Dictionary<string, int> association = ctx.blackboard.Get<Dictionary<string, int>>(Constants.AssociatedIDToIndexVar);
                 List<FileInfo> selected_fit_files = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
+                FixScope scope = ctx.blackboard.Get<FixScope>(Constants.FixScopeVar);
 
 
                 List<FixEntry> fix_entries = new List<FixEntry>();
@@ -418,12 +419,7 @@ namespace interactive_cli_menu
                 List<string> errors = new List<string>();
                 
                 //LOCAL SCENARIO
-                if ((selected_summaries == null
-                            || selected_summaries.Count == 0)
-                        && (association == null
-                            || association.Count == 0)
-                    && selected_fit_files != null 
-                    && selected_fit_files.Count > 0)
+                if (scope == FixScope.LOCAL)
                 {
                     string[] statuses = [
                         "[yellow]Pending[/]",
