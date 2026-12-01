@@ -1119,6 +1119,7 @@ namespace interactive_cli_menu
             {
                 case "Fix":
                     {
+                        ctx.blackboard.Set(Constants.SelectedCommandVar, "Fix");
                         UIMenu fix_remote_menu = new MenuFlowBuilder()
                             .Initial(Menus.SelectQueryType)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.QueryTypeVar) && ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) != QueryType.UNKNOWN
@@ -1190,6 +1191,7 @@ namespace interactive_cli_menu
                     break;
                 case "Download":
                     {
+                        ctx.blackboard.Set(Constants.SelectedCommandVar, "Download");
                         UIMenu download_menu_flow = new MenuFlowBuilder()
                             .Initial(Menus.SelectQueryType)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.QueryTypeVar) && ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) != QueryType.UNKNOWN
@@ -1215,6 +1217,7 @@ namespace interactive_cli_menu
                     break;
                 case "Dump":
                     {
+                        ctx.blackboard.Set(Constants.SelectedCommandVar, "Dump");
                         UIMenu dump_menu = new MenuFlowBuilder()
                             .Initial(Menus.SelectDirectoryRoot)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.SelectedDirectoryRootVar) && ctx.blackboard.Get<DirectoryInfo>(Constants.SelectedDirectoryRootVar) != null
@@ -1232,6 +1235,7 @@ namespace interactive_cli_menu
                     break;
                 case "List":
                     {
+                        ctx.blackboard.Set(Constants.SelectedCommandVar, "List");
                         UIMenu listing_menu_flow = new MenuFlowBuilder()
                             .Initial(Menus.SelectQueryType)
                             .Guard(ctx => ctx.blackboard.HasKey(Constants.QueryTypeVar) && ctx.blackboard.Get<QueryType>(Constants.QueryTypeVar) != QueryType.UNKNOWN
