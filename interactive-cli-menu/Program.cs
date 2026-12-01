@@ -4,6 +4,7 @@ using Spectre.Console;
 using Spectre.Console.Rendering;
 using SpectreConsoleExtensions;
 using StravaTools;
+using StravaTools.Common;
 using StravaTools.Helpers;
 using StravaTools.Utilities.Configuration;
 using System.Text;
@@ -14,6 +15,8 @@ namespace interactive_cli_menu
     internal static class Constants
     {
         internal const int LAST_ACTIVITIES_NUM = 5;
+
+        internal const string SelectedCommandVar = "SelectedCommandVar";
 
         internal const string AssociatedIDToIndexVar = "AssociatedLocalToID";
         internal const string FixedActivityIDsVar = "FixedActivityIDs";
@@ -334,12 +337,14 @@ namespace interactive_cli_menu
     {
         private struct FixEntry
         {
+            public int RowIndex;
             public string ID;
             public ActivitySummary Summary;
             public string ActivityName;
             public System.DateTime ActivityStarted;
             public FileInfo File;
             public int Steps;
+            public bool Fixed;
         }
 
         internal static UIMenu ReportErrors() => UIMenuController.Create(title: "Reporting Errors"
@@ -407,33 +412,30 @@ namespace interactive_cli_menu
             {
                 AnsiConsole.Clear();
 
-                List<ActivitySummary> selected_summaries = ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar);
-                List<DownloadedFit> selected_downloaded = ctx.blackboard.Get<List<DownloadedFit>>(Constants.SelectedDownloadedFitFilesVar);
-                Dictionary<string, int> association = ctx.blackboard.Get<Dictionary<string, int>>(Constants.AssociatedIDToIndexVar);
-                List<FileInfo> selected_fit_files = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
                 FixScope scope = ctx.blackboard.Get<FixScope>(Constants.FixScopeVar);
 
+                string[] statuses = [
+                    "[yellow]Pending[/]",
+                    "[blue]In Progress[/]",
+                    "[green]Complete[/]",
+                    "[red]Error[/]"
+                ];
 
                 List<FixEntry> fix_entries = new List<FixEntry>();
 
                 List<string> errors = new List<string>();
-                
+
+                var table = new Table();
+                table.AddColumn("Name");
+                table.AddColumn("Start Date");
+                table.AddColumn("Steps");
+                table.AddColumn("Status");
+                table.AddColumn("Error");
+
                 //LOCAL SCENARIO
                 if (scope == FixScope.LOCAL)
                 {
-                    string[] statuses = [
-                        "[yellow]Pending[/]",
-                        "[blue]In Progress[/]",
-                        "[green]Complete[/]",
-                        "[red]Error[/]"
-                    ];
-
-                    var table = new Table();
-                    table.AddColumn("Name");
-                    table.AddColumn("Start Date");
-                    table.AddColumn("Steps");
-                    table.AddColumn("Status");
-                    table.AddColumn("Error");
+                    List<FileInfo> selected_fit_files = ctx.blackboard.Get<List<FileInfo>>(Constants.SelectedFitFilesVar);
 
                     foreach (FileInfo fit_file in selected_fit_files)
                     {
@@ -450,21 +452,51 @@ namespace interactive_cli_menu
                         System.DateTime date_start = System.DateTime.ParseExact(s: dt_str.Slice(0, last_underscore_index), format: dt_pattern, provider: null);
                         string activity_name = dt_str.Slice(last_underscore_index + 1, name.Count() - (last_underscore_index + 1)).ToString();
 
+                        DownloadedFit files = StravaHelper.GetDownloadedFitPair(fit_file);
 
-                        int steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity: {fit_file.Name}");
-                        FixEntry entry = new FixEntry()
+                        if (!files.Backup.Exists) 
                         {
-                            ID = Constants.ActivityUnknownID,
-                            File = fit_file,
-                            Steps = steps,
-                            ActivityName = activity_name,
-                            ActivityStarted = date_start,
-                        };
+                            errors.Add($"Activity Filename: {files.Backup.Name} does not exist. Wasn't downloaded properly.");
+                            table.AddRow(activity_name, date_start.ToString("f"), "-", statuses[3], "Source file does not exist, likely not downloaded or errored during download.");
+                        }
+                        else
+                        {
+                            {//Copy
+                                files.Backup.CreationTime = date_start;
+                                files.Backup.LastWriteTime = date_start;
+                                files.Backup.CopyTo(files.Main.FullName);
+                                files.Main.CreationTime = date_start;
+                                files.Main.LastWriteTime = date_start;
+                                files.Main.Refresh();
+                            }
 
-                        fix_entries.Add(entry);
+                            int steps = 0;
+                            try
+                            {
+                                steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity: {files.Main.Name}");
+                            }
+                            catch (Exception e) { Console.Error.Write(e.ToString());}
 
-                        errors.Add($"Activity Filename: {fit_file.Name} Steps: {steps}\nSteps were incorrect");
-                        table.AddRow(activity_name, date_start.ToString("f"), steps.ToString(), statuses[0], "");
+                            if(steps <= 0)
+                            {
+                                errors.Add($"Activity Filename: {files.Main.Name} Steps: {steps}\nSteps were incorrect");
+                                table.AddRow(activity_name, date_start.ToString("f"), steps.ToString(), statuses[3], "Invalid steps given");
+                            }
+                            else 
+                            {
+                                FixEntry entry = new FixEntry()
+                                {
+                                    RowIndex = table.Rows.Count,
+                                    ID = Constants.ActivityUnknownID,
+                                    File = files.Main,
+                                    Steps = steps,
+                                    ActivityName = activity_name,
+                                    ActivityStarted = date_start,
+                                };
+                                fix_entries.Add(entry);
+                                table.AddRow(activity_name, date_start.ToString("f"), steps.ToString(), statuses[0], "");
+                            }
+                        }                       
                     }
 
                     AnsiConsole.Live(table)
@@ -474,19 +506,26 @@ namespace interactive_cli_menu
 
                             Thread.Sleep(1000);
 
-                            for (int i = 0; i < fix_entries.Count; i++)
+                            for (int i = 0; i < table.Rows.Count; i++)
                             {
+                                FixEntry entry= fix_entries.Find(x=>x.RowIndex == i);
+                                FileInfo fit_file = entry.File;
+                                if (fit_file == null!
+                                || errors.Any(x => x.Contains(fit_file.Name)))
+                                {
+                                    entry.Fixed = false;
+                                    continue;
+                                }
+
                                 table.UpdateCell(i, 3, statuses[1]);
                                 live_ctx.Refresh();
                                 Thread.Sleep(5000);
 
-                                FileInfo fit_file = fix_entries[i].File;
 
                                 //FitHelper.FixLocalActivity(fit_file, fix_entries[i].Steps, ctx.work_ctx.CancellationTokenSource);
-
-                                bool has_error = Random.Shared.NextDouble() > 0.5;//ctx.work_ctx.CancellationTokenSource.IsCancellationRequested;
-
-                                if (has_error) //Error
+                                bool has_new_error = Random.Shared.NextDouble() > 0.5;//ctx.work_ctx.CancellationTokenSource.IsCancellationRequested;
+                                entry.Fixed = !has_new_error;
+                                if (has_new_error) //Error
                                 {
                                     table.UpdateCell(i, 3, statuses[3]);
                                     table.UpdateCell(i, 4, "Some error happened");
@@ -535,37 +574,119 @@ namespace interactive_cli_menu
                     //    }
                     //    Thread.Sleep(2000);
                     //}
+
+                    List<ActivitySummary> selected_summaries = ctx.blackboard.Get<List<ActivitySummary>>(Constants.SelectedActivitiesVar);
+                    List<DownloadedFit> selected_downloaded = ctx.blackboard.Get<List<DownloadedFit>>(Constants.SelectedDownloadedFitFilesVar);
+
+                    for(int i=0;i<selected_summaries.Count;i++)
+                    {
+                        ActivitySummary summary = selected_summaries[i];
+                        DownloadedFit files = selected_downloaded[i];
+
+                        AnsiConsole.Clear();
+                        AnsiConsole.Write(table);
+
+                        System.DateTime date_start = System.DateTime.ParseExact(s: summary.StartDateLocal, format: StravaHelper.v1_datetime_pattern, provider: null);
+
+                        FixEntry entry = new FixEntry()
+                        {
+                            RowIndex = table.Rows.Count,
+                            ID = summary.Id.ToString(),
+                            File = files.Main,
+                            Steps = -1,
+                            ActivityName = summary.Name,
+                            ActivityStarted = date_start,
+                            Summary = summary,
+                            Fixed = false
+                        };
+
+                        if (!files.Backup.Exists)
+                        {
+                            errors.Add($"Activity Filename: {files.Backup.Name} does not exist. Wasn't downloaded properly.");
+                            table.AddRow(summary.Name, date_start.ToString("f"), "-", statuses[3], "Source file does not exist, likely not downloaded or errored during download.");
+                        }
+                        else
+                        {
+                            {//Copy
+                                files.Backup.CreationTime = date_start;
+                                files.Backup.LastWriteTime = date_start;
+                                files.Backup.CopyTo(files.Main.FullName);
+                                files.Main.CreationTime = date_start;
+                                files.Main.LastWriteTime = date_start;
+                                files.Main.Refresh();
+                            }
+
+                            int steps = 0;
+                            try
+                            {
+                                steps = AnsiConsole.Ask<int>($"Please enter the steps for Activity: {files.Main.Name}");
+                            }
+                            catch (Exception e) { Console.Error.Write(e.ToString()); }
+
+                            if (steps <= 0)
+                            {
+                                errors.Add($"Activity Filename: {files.Main.Name} Steps: {steps}\nSteps were incorrect");
+                                table.AddRow(summary.Name, date_start.ToString("f"), steps.ToString(), statuses[3], "Invalid steps given");
+                            }
+                            else
+                            {
+                                entry.Steps = steps;
+                                fix_entries.Add(entry);
+                                table.AddRow(summary.Name, date_start.ToString("f"), steps.ToString(), statuses[0], "");
+                            }
+                        }
+                    }
+
+                    AnsiConsole.Live(table)
+                        .Start(live_ctx =>
+                        {
+                            live_ctx.Refresh();
+
+                            Thread.Sleep(1000);
+
+                            for (int i = 0; i < table.Rows.Count; i++)
+                            {
+                                FixEntry entry = fix_entries.Find(x => x.RowIndex == i);
+                                FileInfo fit_file = entry.File;
+                                if (fit_file == null!
+                                || errors.Any(x => x.Contains(fit_file.Name)))
+                                {
+                                    continue;
+                                }
+
+                                table.UpdateCell(i, 3, statuses[1]);
+                                live_ctx.Refresh();
+                                Thread.Sleep(5000);
+
+
+                                //FitHelper.FixLocalActivity(fit_file, fix_entries[i].Steps, ctx.work_ctx.CancellationTokenSource);
+                                bool has_new_error = Random.Shared.NextDouble() > 0.5;//ctx.work_ctx.CancellationTokenSource.IsCancellationRequested;
+                                entry.Fixed = !has_new_error;
+
+                                if (has_new_error) //Error
+                                {
+                                    table.UpdateCell(i, 3, statuses[3]);
+                                    table.UpdateCell(i, 4, "Some error happened");
+                                }
+                                else
+                                {
+                                    table.UpdateCell(i, 3, statuses[2]);
+                                    table.UpdateCell(i, 4, "");
+                                }
+
+                                live_ctx.Refresh();
+                                Thread.Sleep(1000);
+                            }
+
+                            live_ctx.Refresh();
+
+                            Thread.Sleep(1000);
+                        });
+
+
                 }
 
-                //List<string> fixed_activity_ids = new List<string>();
-                //AnsiConsole.Clear();
-                //AnsiConsole.Status()
-                //    .Start(menu.Title!, ctx =>
-                //    {
-                //        foreach(FixEntry entry in fix_entries)
-                //        {
-                //            ctx.Status($"Adding steps({entry.Steps}) in {entry.File.Name}");
-
-                //            bool @fixed = true;
-                //            if (@fixed)
-                //            {
-                //                if (entry.ID != Constants.ActivityUnknownID)
-                //                {
-                //                    fixed_activity_ids.Add(entry.ID);
-                //                }
-                //            }
-                //            else
-                //            {
-                //                errors.Add($"Activity ID: {entry.ID} Filename: {entry.File.Name} Steps: {entry.Steps}\nCouldn't fix the activity file.");
-                //            }
-
-                //            Thread.Sleep(3000);
-                //        }
-                //        // Simulate grinding
-                //        Thread.Sleep(5000);
-                //    });
-
-                //ctx.blackboard.Set(Constants.FixedActivityIDsVar, fixed_activity_ids);
+                ctx.blackboard.Set(Constants.FixedActivityIDsVar, fix_entries);
                 ctx.blackboard.Set(Constants.ErrorsVar, errors);
 
                 menu.Complete();
