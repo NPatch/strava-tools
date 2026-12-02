@@ -7,7 +7,6 @@ using StravaTools;
 using StravaTools.Common;
 using StravaTools.Helpers;
 using StravaTools.Utilities.Configuration;
-using System.Drawing.Imaging;
 using System.Text;
 using static StravaTools.Helpers.StravaHelper;
 
@@ -369,44 +368,84 @@ namespace interactive_cli_menu
         internal static UIMenu UploadFiles() => UIMenuController.Create(title: "Uploading Fixed Activities"
             , show: (menu, ctx) =>
             {
-                AnsiConsole.Clear();
-
                 List<FixEntry> fix_entries = ctx.blackboard.Get<List<FixEntry>>(Constants.FixedActivityIDsVar);
                 List<string> errors = ctx.blackboard.Get<List<string>>(Constants.ErrorsVar);
+
+                //Make sure the entries are sorted by the RowIndex. We know we have all RowIndex values
+                fix_entries = fix_entries.OrderBy(x => x.RowIndex).ToList();
+
+                string[] statuses = [
+                    "[yellow]Pending[/]",
+                    "[blue]Deleting[/]",
+                    "[blue]Uploading[/]",
+                    "[green]Uploaded[/]",
+                    "[red]Error[/]"
+                ];
+
+                Table table = new Table();
+                table.AddColumn("Name");
+                table.AddColumn("Start Date");
+                table.AddColumn("Steps");
+                table.AddColumn("Status");
+                table.AddColumn("Error");
+
+                for (int i = 0; i < fix_entries.Count; i++)
+                {
+                    AnsiConsole.Clear();
+                    FixEntry entry = fix_entries[i];
+                    table.AddRow(entry.ActivityName
+                        , entry.ActivityStarted.ToString("f")
+                        , entry.Steps.ToString()
+                        , (entry.Fixed) ? statuses[0] : statuses[4]
+                        , (entry.Fixed) ? "" : "File was not fixed. Will not proceed.");
+                    AnsiConsole.Write(table);
+                }
 
                 AnsiConsole.Status()
                     .StartAsync(menu.Title!, async ctx =>
                     {
-                        foreach (FixEntry activity in fix_entries!)
+                        AnsiConsole.Clear();
+                        AnsiConsole.Write(table);
+
+                        for(int i=0;i<table.Rows.Count;i++)
                         {
+                            FixEntry activity = fix_entries[i];
                             if (!activity.Fixed) continue;
 
                             string activity_id = activity.ID;
                             FileInfo activity_file = activity.File;
 
+                            table.UpdateCell(i, 3, statuses[1]);
                             ctx.Status($"Deleting existing Activity for Activity ID: {activity}");
-                            await StravaHelper.DeleteActivityInBrowser(activity_id);
-                            bool deleted = true;
+                            //bool deleted = await StravaHelper.DeleteActivityInBrowser(activity_id);
+                            bool deleted = Random.Shared.NextDouble() > 0.5;
                             if (!deleted)
                             {
                                 errors.Add($"Could not delete Activity ID: {activity}.");
+                                table.UpdateCell(i, 3, statuses[4]);
+                                table.UpdateCell(i, 4, "Failed to delete from server.");
                                 continue;
                             }
 
+                            table.UpdateCell(i, 3, statuses[2]);
                             ctx.Status($"Uploading fixed activity file({activity_file.Name}) for Activity ID: {activity}");
-                            await StravaHelper.UploadActivityInBrowser(activity_file);
-                            bool uploaded = true;
+                            //bool uploaded = await StravaHelper.UploadActivityInBrowser(activity_file);
+                            bool uploaded = Random.Shared.NextDouble() > 0.5;
                             if (!uploaded)
                             {
                                 errors.Add($"Activity ID: {activity} Filename: {activity_file.Name}\nCould not upload!");
+                                table.UpdateCell(i, 3, statuses[4]);
+                                table.UpdateCell(i, 4, "Failed to upload to server.");
                                 continue;
                             }
                             Thread.Sleep(2000);
+
+                            table.UpdateCell(i, 3, statuses[3]);
                         }
 
                         ctx.Status($"[green]Finished fixing![/]");
                         Thread.Sleep(3000);
-                    });
+                    }).GetAwaiter().GetResult();
 
                 ctx.blackboard.Set(Constants.ErrorsVar, errors);
                 menu.Complete();
@@ -564,14 +603,13 @@ namespace interactive_cli_menu
                             Thread.Sleep(5000);
 
                             bool success = false;
-                            try
-                            {
-                                success = FitHelper.FixLocalActivity(fit_file, fix_entries[i].Steps, ctx.work_ctx.CancellationTokenSource);
-                            }
-                            catch (OperationCanceledException) { throw; }
+                            //try
+                            //{
+                            //    success = FitHelper.FixLocalActivity(fit_file, fix_entries[i].Steps, ctx.work_ctx.CancellationTokenSource);
+                            //}
+                            //catch (OperationCanceledException) { throw; }
 
-                            //bool has_new_error = Random.Shared.NextDouble() > 0.5;//ctx.work_ctx.CancellationTokenSource.IsCancellationRequested;
-                            //entry.Fixed = !has_new_error;
+                            success = !(Random.Shared.NextDouble() > 0.5);//ctx.work_ctx.CancellationTokenSource.IsCancellationRequested;
                             entry.Fixed = success;
 
                             if (!entry.Fixed) //Error
