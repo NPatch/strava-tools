@@ -1873,7 +1873,7 @@ namespace StravaTools.Helpers
             return new SysDateTime();
         }
 
-        public static void FixLocalActivity(FileInfo file, int steps, CancellationTokenSource cancellation_source)
+        public static bool FixLocalActivity(FileInfo file, int steps, CancellationTokenSource cancellation_source)
         {
             file.Refresh();
 
@@ -1928,7 +1928,9 @@ namespace StravaTools.Helpers
                         {
                             Log.Error($"File {file.Name} is not valid.");
                             cancellation_source.Cancel();
+                            return false;
                         }
+                        return true;
                     }
                     else
                     {
@@ -1939,6 +1941,7 @@ namespace StravaTools.Helpers
                             Log.Error($"File {file.Name} is not valid.");
                             cancellation_source.Cancel();
                         }
+                        return false;
                     }
                 }
                 catch (OperationCanceledException)
@@ -1953,6 +1956,7 @@ namespace StravaTools.Helpers
                 {
                     Log.Error($"Exception occurred when trying to decode the FIT file. Message: " + ex.Message);
                 }
+                return false;
             }
         }
 
