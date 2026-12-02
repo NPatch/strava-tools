@@ -1296,7 +1296,7 @@ namespace StravaTools.Helpers
             }
         }
 
-        public static async Task DeleteActivityInBrowser(string activity_id, CancellationToken token = default)
+        public static async Task<bool> DeleteActivityInBrowser(string activity_id, CancellationToken token = default)
         {
             Url delete_uri = ConstructStravaUri(
                     $"activities/{activity_id}"
@@ -1345,10 +1345,12 @@ namespace StravaTools.Helpers
             catch (OperationCanceledException)
             {
                 Log.Error("User cancelled.");
+                return false;
             }
             catch (Exception ex)
             {
                 Log.Error(ex.ToString());
+                return false;
             }
             finally
             {
@@ -1356,106 +1358,108 @@ namespace StravaTools.Helpers
                 Log.Debug("Cleanup complete. Exiting.");
             }
 
-            if (!string.IsNullOrEmpty(csrfValue))
+            if (string.IsNullOrEmpty(csrfValue))
             {
-                string payload = $"_method=delete&authenticity_token={csrfValue}";
+                return false;
+            }
 
+            string payload = $"_method=delete&authenticity_token={csrfValue}";
 
-                // Create an HttpClientHandler object and set to use default credentials
-                HttpClientHandler handler = new HttpClientHandler();
-                //handler.AllowAutoRedirect = false;
-                handler.UseCookies = true;
-                string cookie_header = "";
-                {//Setting cookies on handler and creating the cookie header string
-                    for (int i = 0; i < cookie_params.Length; i++)
-                    {
-                        CookieParam cp = cookie_params[i];
-                        if (i > 0)
-                        {
-                            cookie_header += ";";
-                        }
-                        cookie_header += $"{cp.Name}={cp.Value}";
-                        handler.CookieContainer.Add(new System.Net.Cookie()
-                        {
-                            Domain = cp.Domain,
-                            Path = cp.Path,
-                            Expires = CommonUtilities.GetTimestamp((long)cp.Expires),
-                            HttpOnly = cp.HttpOnly.Value,
-                            Value = cp.Value,
-                            Secure = cp.SourceScheme.Value == CookieSourceScheme.Secure,
-                            Name = cp.Name,
-                            Expired = CommonUtilities.GetTimestamp((long)cp.Expires) < DateTime.UtcNow,
-                            Version = 1
-                        });
-                    }
-                    cookie_header.Remove(cookie_header.Length - 1);
-                }
-
-                // Create an HttpClient object
-                HttpClient sharedClient = new(handler)
+            // Create an HttpClientHandler object and set to use default credentials
+            HttpClientHandler handler = new HttpClientHandler();
+            //handler.AllowAutoRedirect = false;
+            handler.UseCookies = true;
+            string cookie_header = "";
+            {//Setting cookies on handler and creating the cookie header string
+                for (int i = 0; i < cookie_params.Length; i++)
                 {
-                    BaseAddress = new Uri(baseUrl),
+                    CookieParam cp = cookie_params[i];
+                    if (i > 0)
+                    {
+                        cookie_header += ";";
+                    }
+                    cookie_header += $"{cp.Name}={cp.Value}";
+                    handler.CookieContainer.Add(new System.Net.Cookie()
+                    {
+                        Domain = cp.Domain,
+                        Path = cp.Path,
+                        Expires = CommonUtilities.GetTimestamp((long)cp.Expires),
+                        HttpOnly = cp.HttpOnly.Value,
+                        Value = cp.Value,
+                        Secure = cp.SourceScheme.Value == CookieSourceScheme.Secure,
+                        Name = cp.Name,
+                        Expired = CommonUtilities.GetTimestamp((long)cp.Expires) < DateTime.UtcNow,
+                        Version = 1
+                    });
+                }
+                cookie_header.Remove(cookie_header.Length - 1);
+            }
+
+            // Create an HttpClient object
+            HttpClient sharedClient = new(handler)
+            {
+                BaseAddress = new Uri(baseUrl),
+            };
+
+            sharedClient.DefaultRequestHeaders.Remove("User-Agent");
+
+            try
+            {
+                HttpRequestMessage delete_request = new HttpRequestMessage()
+                {
+                    RequestUri = new Uri($"activities/{activity_id}", UriKind.Relative),
+                    Method = HttpMethod.Post,
                 };
 
-                sharedClient.DefaultRequestHeaders.Remove("User-Agent");
-
-                try
-                {
-                    HttpRequestMessage delete_request = new HttpRequestMessage()
-                    {
-                        RequestUri = new Uri($"activities/{activity_id}", UriKind.Relative),
-                        Method = HttpMethod.Post,
-                    };
-
-                    var formContent = new FormUrlEncodedContent(new[]
+                var formContent = new FormUrlEncodedContent(new[]
 {
-                        new KeyValuePair<string, string>("_method", "delete"),
-                        new KeyValuePair<string, string>("authenticity_token", csrfValue)
-                    });
+                    new KeyValuePair<string, string>("_method", "delete"),
+                    new KeyValuePair<string, string>("authenticity_token", csrfValue)
+                });
 
-                    delete_request.Headers.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7");
-                    delete_request.Headers.Add("Accept-Encoding", "gzip, deflate, br, zstd");
-                    delete_request.Headers.Add("Accept-Language", "en-US,en;q=0.9");
-                    delete_request.Headers.Add("Connection", "keep-alive");
-                    delete_request.Headers.Add("Cookie", cookie_header);
-                    //delete_request.Headers.Add("Content-Length", formContent.);
-                    //delete_request.Headers.Add("Content-Type", "application/x-www-form-urlencoded");
-                    delete_request.Headers.Add("Host", "www.strava.com");
-                    //fit_file_request.Headers.Add("Authorization", $"Bearer {WorkContext.AccessToken}");
-                    delete_request.Headers.Add("Origin", "https://www.strava.com");
-                    delete_request.Headers.Add("Priority", "u=0, i");
-                    delete_request.Headers.Add("Sec-Fetch-Dest", "document");
-                    delete_request.Headers.Add("Sec-Fetch-Mode", "navigate");
-                    delete_request.Headers.Add("Sec-Fetch-Site", "same-origin");
-                    delete_request.Headers.Add("Sec-Fetch-User", "?1");
-                    delete_request.Headers.Add("Upgrade-Insecure-Requests", "1");
-                    delete_request.Headers.Add("TE", "trailers");
-                    delete_request.Headers.Add("Referer", Url.Combine(baseUrl, delete_uri));
-                    delete_request.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0");
+                delete_request.Headers.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7");
+                delete_request.Headers.Add("Accept-Encoding", "gzip, deflate, br, zstd");
+                delete_request.Headers.Add("Accept-Language", "en-US,en;q=0.9");
+                delete_request.Headers.Add("Connection", "keep-alive");
+                delete_request.Headers.Add("Cookie", cookie_header);
+                //delete_request.Headers.Add("Content-Length", formContent.);
+                //delete_request.Headers.Add("Content-Type", "application/x-www-form-urlencoded");
+                delete_request.Headers.Add("Host", "www.strava.com");
+                //fit_file_request.Headers.Add("Authorization", $"Bearer {WorkContext.AccessToken}");
+                delete_request.Headers.Add("Origin", "https://www.strava.com");
+                delete_request.Headers.Add("Priority", "u=0, i");
+                delete_request.Headers.Add("Sec-Fetch-Dest", "document");
+                delete_request.Headers.Add("Sec-Fetch-Mode", "navigate");
+                delete_request.Headers.Add("Sec-Fetch-Site", "same-origin");
+                delete_request.Headers.Add("Sec-Fetch-User", "?1");
+                delete_request.Headers.Add("Upgrade-Insecure-Requests", "1");
+                delete_request.Headers.Add("TE", "trailers");
+                delete_request.Headers.Add("Referer", Url.Combine(baseUrl, delete_uri));
+                delete_request.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0");
 
+                delete_request.Content = formContent;
 
+                HttpResponseMessage delete_response = await sharedClient.SendAsync(delete_request
+                    , HttpCompletionOption.ResponseContentRead
+                    , token);
+                delete_response.EnsureSuccessStatusCode();
 
-                    delete_request.Content = formContent;
-
-                    HttpResponseMessage delete_response = await sharedClient.SendAsync(delete_request
-                        , HttpCompletionOption.ResponseContentRead
-                        , token);
-                    delete_response.EnsureSuccessStatusCode();
-
-                    //Console.WriteLine($"{jsonResponse}\n");
-                    token.ThrowIfCancellationRequested();
-                    //Console.WriteLine($"Access:{WorkContext.AccessToken}   Refresh:{WorkContext.RefreshToken} Expires:{WorkContext.TokensExpiryDate.ToLocalTime().ToString()}"); 
-                    delete_response.Dispose();
-                }
-                catch (Exception e)
-                {
-                    Console.Error.WriteLine(e);
-                }
-                finally
-                {
-                    sharedClient.Dispose();
-                }
+                //Console.WriteLine($"{jsonResponse}\n");
+                token.ThrowIfCancellationRequested();
+                //Console.WriteLine($"Access:{WorkContext.AccessToken}   Refresh:{WorkContext.RefreshToken} Expires:{WorkContext.TokensExpiryDate.ToLocalTime().ToString()}"); 
+                delete_response.Dispose();
             }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(e);
+                return false;
+            }
+            finally
+            {
+                sharedClient.Dispose();
+            }
+
+            return true;
         }
 
         public static async Task DeleteActivity(StravaClient client, long activity_id, CancellationToken token = default)
@@ -1859,7 +1863,7 @@ namespace StravaTools.Helpers
             }
         }
 
-        public static async Task UploadActivityInBrowser(FileInfo file, CancellationToken token = default)
+        public static async Task<bool> UploadActivityInBrowser(FileInfo file, CancellationToken token = default)
         {
             Log.Information($"Uploading activity file");
             int tries = 5;
@@ -1896,8 +1900,11 @@ namespace StravaTools.Helpers
                 catch (Exception e)
                 {
                     Log.Error($"Exception#UploadActivity: " + e.Message);
+                    return false;
                 }
             }
+
+            return true;
         }
 
         public static async Task DownloadActivityRange(StravaClient client, DateTime start, DateTime end, CancellationToken token = default)
